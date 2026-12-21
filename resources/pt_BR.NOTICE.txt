@@ -1,0 +1,8 @@
+VERO - Verificador Ortográfico Livre - Versão 3.2
+Copyright (C) 2006-2013 Raimundo Santos Moura <raimundo.smoura@gmail.com>
+
+Dicionário Hunspell de português do Brasil distribuído sob a Licença
+Pública Geral Menor (LGPLv3) e a Mozilla Public License (MPL).
+
+Fonte: https://github.com/LibreOffice/dictionaries/tree/master/pt_BR
+Usado pelo Vidro Notes apenas para correção ortográfica local.

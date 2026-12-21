@@ -1,0 +1,292 @@
+// Voice dictation powered by vosk-browser (WASM, fully offline).
+// The Portuguese model ships with the app and is loaded from the main process.
+
+import * as VoskModule from 'vosk-browser';
+
+const MODEL_SAMPLE_RATE = 16000;
+const createModel = VoskModule.createModel || VoskModule.default?.createModel;
+
+function friendlyError(error) {
+  const name = error?.name || '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Permissão do microfone negada. Libere o microfone nas configurações do sistema.';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+    return 'Nenhum microfone foi encontrado. Conecte um e tente novamente.';
+  }
+  if (name === 'NotReadableError') {
+    return 'O microfone está em uso por outro aplicativo.';
+  }
+  return error?.message || 'Não foi possível iniciar o ditado.';
+}
+
+// Fallback for systems where the AudioContext refuses 16 kHz.
+function resampleTo16k(buffer) {
+  if (buffer.sampleRate === MODEL_SAMPLE_RATE) return buffer;
+  const ratio = buffer.sampleRate / MODEL_SAMPLE_RATE;
+  const length = Math.max(1, Math.round(buffer.length / ratio));
+  const out = new AudioBuffer({ length, numberOfChannels: 1, sampleRate: MODEL_SAMPLE_RATE });
+  const source = buffer.getChannelData(0);
+  const target = out.getChannelData(0);
+  for (let i = 0; i < length; i += 1) {
+    const position = i * ratio;
+    const index = Math.floor(position);
+    const fraction = position - index;
+    const a = source[index] ?? 0;
+    const b = source[index + 1] ?? a;
+    target[i] = a + (b - a) * fraction;
+  }
+  return out;
+}
+
+export class VoiceDictation {
+  constructor(callbacks = {}) {
+    this.callbacks = callbacks;
+    this.model = null;
+    this.modelPromise = null;
+    this.idleTimer = null;
+    this.recognizer = null;
+    this.stream = null;
+    this.context = null;
+    this.source = null;
+    this.processor = null;
+    this.analyser = null;
+    this.raf = null;
+    this.running = false;
+    this.generation = 0;
+  }
+
+  get active() {
+    return this.running;
+  }
+
+  emit(name, payload) {
+    try {
+      this.callbacks[name]?.(payload);
+    } catch (error) {
+      console.error('[voice] callback failed', error);
+    }
+  }
+
+  async loadModel() {
+    if (!createModel) throw new Error('Biblioteca de voz indisponível.');
+    if (this.model) return this.model;
+    // Share one in-flight load so a preload and a click cannot initialize twice.
+    if (!this.modelPromise) {
+      this.modelPromise = this.loadModelOnce().catch((error) => {
+        this.modelPromise = null;
+        throw error;
+      });
+    }
+    return this.modelPromise;
+  }
+
+  async loadModelOnce() {
+    const bytes = await window.vidro.voice.getModel();
+    if (!bytes || !bytes.byteLength) throw new Error('Modelo de voz não encontrado na instalação.');
+
+    const blob = new Blob([bytes], { type: 'application/gzip' });
+    const url = URL.createObjectURL(blob);
+    try {
+      const model = await createModel(url, -1);
+      model.on?.('error', (message) => {
+        console.error('[voice] model error', message);
+        if (this.running) this.emit('error', 'O modelo de voz encontrou um problema.');
+      });
+      this.model = model;
+      return model;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async start() {
+    if (this.running) return;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    this.running = true;
+    const generation = (this.generation += 1);
+
+    try {
+      this.emit('state', { state: 'loading-model' });
+      await this.loadModel();
+      if (!this.running || generation !== this.generation) return;
+
+      this.emit('state', { state: 'loading-mic' });
+      // Echo cancellation and noise suppression add latency and can smear
+      // speech for the recognizer; AGC alone keeps the level usable.
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: true,
+        },
+      });
+      if (!this.running || generation !== this.generation) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      this.stream = stream;
+
+      // Some Linux audio stacks refuse a 16 kHz context; the chunks are
+      // resampled in resampleTo16k() when the context runs at another rate.
+      let context;
+      try {
+        context = new AudioContext({ sampleRate: MODEL_SAMPLE_RATE, latencyHint: 'interactive' });
+      } catch {
+        context = new AudioContext({ latencyHint: 'interactive' });
+      }
+      this.context = context;
+      await context.resume();
+      if (!this.running || generation !== this.generation) return;
+
+      // Audio is resampled to 16 kHz above, so the recognizer always runs at
+      // the model rate even when the context had to use another rate.
+      this.recognizer = new this.model.KaldiRecognizer(MODEL_SAMPLE_RATE);
+      this.recognizer.on('result', (message) => {
+        if (!this.running) return;
+        const text = message?.result?.text;
+        if (text) this.emit('final', text);
+      });
+      this.recognizer.on('partialresult', (message) => {
+        if (!this.running) return;
+        this.emit('partial', message?.result?.partial || '');
+      });
+
+      const source = context.createMediaStreamSource(stream);
+      this.source = source;
+
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.75;
+      this.analyser = analyser;
+      source.connect(analyser);
+
+      // 2048 frames at 16 kHz = 128 ms per chunk, half the latency of 4096.
+      const processor = context.createScriptProcessor(2048, 1, 1);
+      this.processor = processor;
+      processor.onaudioprocess = (event) => {
+        if (!this.running || !this.recognizer) return;
+        try {
+          const buffer = resampleTo16k(event.inputBuffer);
+          this.recognizer.acceptWaveform(buffer);
+        } catch (error) {
+          console.error('[voice] acceptWaveform failed', error);
+        }
+      };
+
+      // ScriptProcessor only runs when connected, so route it through a silent gain.
+      const mute = context.createGain();
+      mute.gain.value = 0;
+      source.connect(processor);
+      processor.connect(mute);
+      mute.connect(context.destination);
+
+      this.emit('state', { state: 'listening' });
+      this.startMeter();
+    } catch (error) {
+      console.error('[voice] start failed', error);
+      await this.stop();
+      this.emit('error', friendlyError(error));
+    }
+  }
+
+  startMeter() {
+    const analyser = this.analyser;
+    if (!analyser) return;
+    const samples = new Uint8Array(analyser.fftSize);
+    let last = 0;
+
+    const tick = (time) => {
+      if (!this.running) return;
+      if (time - last >= 33) {
+        last = time;
+        analyser.getByteTimeDomainData(samples);
+        let sum = 0;
+        for (let i = 0; i < samples.length; i += 1) {
+          const value = (samples[i] - 128) / 128;
+          sum += value * value;
+        }
+        const level = Math.min(1, Math.sqrt(sum / samples.length) * 3.4);
+        this.emit('level', { level, samples: new Uint8Array(samples) });
+      }
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  async stop() {
+    this.running = false;
+    this.generation += 1;
+
+    if (this.raf) {
+      cancelAnimationFrame(this.raf);
+      this.raf = null;
+    }
+    try {
+      this.processor?.disconnect();
+      this.source?.disconnect();
+      this.analyser?.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    this.processor = null;
+    this.source = null;
+    this.analyser = null;
+
+    if (this.stream) {
+      this.stream.getTracks().forEach((track) => track.stop());
+      this.stream = null;
+    }
+    if (this.context) {
+      try {
+        await this.context.close();
+      } catch {
+        /* already closed */
+      }
+      this.context = null;
+    }
+    if (this.recognizer) {
+      try {
+        this.recognizer.remove();
+      } catch {
+        /* already removed */
+      }
+      this.recognizer = null;
+    }
+    this.emit('state', { state: 'idle' });
+    this.scheduleModelRelease();
+  }
+
+  // The WASM model can use hundreds of MB. After a while without dictation,
+  // release it; the next start loads it again.
+  scheduleModelRelease() {
+    clearTimeout(this.idleTimer);
+    if (!this.model) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.running) return;
+      try {
+        this.model?.terminate();
+      } catch {
+        /* already terminated */
+      }
+      this.model = null;
+      this.modelPromise = null;
+    }, 5 * 60 * 1000);
+  }
+
+  dispose() {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    this.stop();
+    try {
+      this.model?.terminate();
+    } catch {
+      /* already terminated */
+    }
+    this.model = null;
+    this.modelPromise = null;
+  }
+}

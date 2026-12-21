@@ -1,0 +1,105 @@
+appId: com.vidro.notes
+productName: Vidro Notes
+copyright: Copyright © 2026 Vidro Notes
+
+directories:
+  buildResources: build
+  output: dist
+
+files:
+  - electron/**/*
+  - renderer-dist/**/*
+  - package.json
+  - LICENSE
+
+extraResources:
+  - from: resources/vosk-model-pt.tar.gz
+    to: vosk-model-pt.tar.gz
+  - from: resources/pt_BR.aff
+    to: pt_BR.aff
+  - from: resources/pt_BR.dic
+    to: pt_BR.dic
+  - from: resources/pt_BR.NOTICE.txt
+    to: pt_BR.NOTICE.txt
+
+asar: true
+compression: maximum
+electronLanguages:
+  - pt-BR
+  - en-US
+
+win:
+  icon: build/icon.ico
+  executableName: VidroNotes
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: msi
+      arch: [x64]
+
+nsis:
+  artifactName: Vidro-Notes-${version}-${arch}-Setup.${ext}
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Vidro Notes
+  uninstallDisplayName: Vidro Notes
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  deleteAppDataOnUninstall: false
+  license: LICENSE
+
+msi:
+  artifactName: Vidro-Notes-${version}-${arch}.${ext}
+  oneClick: false
+  perMachine: false
+  createDesktopShortcut: true
+  shortcutName: Vidro Notes
+  # ICE validation is blocked by system policy on some machines; keep it as a warning.
+  warningsAsErrors: false
+
+linux:
+  icon: build/icons
+  category: Office
+  executableName: vidro-notes
+  maintainer: ronney13 <ronney13@users.noreply.github.com>
+  vendor: Vidro Notes
+  syncDesktopName: true
+  synopsis: Bloco de notas elegante com ditado por voz
+  description: Bloco de notas com liquid glass, ditado por voz offline em português e organização local de notas.
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  desktop:
+    entry:
+      Name: Vidro Notes
+      Comment: Escreva e dite suas notas
+      StartupWMClass: vidro-notes
+
+publish:
+  provider: github
+  owner: ronney13
+  repo: vidro-notes
+
+deb:
+  recommends:
+    - hunspell-pt-br
+  depends:
+    - libgtk-3-0 | libgtk-3-0t64
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0 | libatspi2.0-0t64
+    - libuuid1
+    - libsecret-1-0
+    - libasound2 | libasound2t64
+    - libpulse0
+    - libgbm1

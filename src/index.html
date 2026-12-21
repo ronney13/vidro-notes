@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' blob: data:; worker-src blob:; child-src blob:">
+  <title>Vidro Notes</title>
+  <link rel="stylesheet" href="styles/base.css">
+  <link rel="stylesheet" href="styles/app.css">
+</head>
+<body data-theme="dark">
+  <div class="aurora" aria-hidden="true">
+    <div class="blob blob-a"></div>
+    <div class="blob blob-b"></div>
+    <div class="blob blob-c"></div>
+    <div class="blob blob-d"></div>
+    <div class="aurora-veil"></div>
+    <div class="grain"></div>
+  </div>
+
+  <div class="app">
+    <header class="titlebar">
+      <div class="titlebar-brand">
+        <span class="brand-orb"></span>
+        <span class="titlebar-name">Vidro Notes</span>
+      </div>
+
+      <div class="titlebar-center">
+        <span class="save-chip" id="saveChip">
+          <svg class="icon"><use href="#i-check"></use></svg>
+          <span id="saveChipLabel">Tudo salvo</span>
+        </span>
+      </div>
+
+      <div class="window-controls">
+        <button class="win-btn" id="winMin" aria-label="Minimizar">
+          <svg class="icon"><use href="#i-minimize"></use></svg>
+        </button>
+        <button class="win-btn" id="winMax" aria-label="Maximizar">
+          <svg class="icon" id="winMaxIcon"><use href="#i-maximize"></use></svg>
+        </button>
+        <button class="win-btn win-btn-close" id="winClose" aria-label="Fechar">
+          <svg class="icon"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="shell">
+      <aside class="sidebar glass">
+        <div class="sidebar-top">
+          <button class="new-note-btn" id="newNoteBtn">
+            <span class="new-note-icon"><svg class="icon"><use href="#i-plus"></use></svg></span>
+            <span class="new-note-label">Nova nota</span>
+            <kbd>Ctrl N</kbd>
+          </button>
+
+          <div class="search-field">
+            <svg class="icon"><use href="#i-search"></use></svg>
+            <input id="searchInput" type="search" placeholder="Buscar notas…" autocomplete="off" spellcheck="false">
+            <button class="search-clear" id="searchClear" aria-label="Limpar busca" hidden>
+              <svg class="icon"><use href="#i-close"></use></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="notes-scroll">
+          <div class="notes-list" id="notesList"></div>
+          <div class="notes-empty" id="notesEmpty" hidden>
+            <span class="notes-empty-orb"><svg class="icon"><use href="#i-search"></use></svg></span>
+            <p id="notesEmptyText">Nada por aqui.</p>
+          </div>
+        </div>
+
+        <footer class="sidebar-foot">
+          <button class="foot-btn" id="importBtn">
+            <svg class="icon"><use href="#i-upload"></use></svg>
+            <span>Importar</span>
+          </button>
+          <button class="foot-btn" id="settingsBtn">
+            <svg class="icon"><use href="#i-sliders"></use></svg>
+            <span>Ajustes</span>
+          </button>
+          <button class="foot-btn update-btn" id="updateBtn" title="Verificar atualizações">
+            <svg class="icon"><use href="#i-download"></use></svg>
+            <span>Atualizar</span>
+          </button>
+          <span class="foot-version" id="versionChip">v1.1.0</span>
+        </footer>
+      </aside>
+
+      <main class="editor-area">
+        <section class="editor-empty glass" id="editorEmpty">
+          <div class="empty-orb">
+            <svg class="icon"><use href="#i-note"></use></svg>
+            <span class="empty-orb-glow"></span>
+          </div>
+          <h1>Sua próxima ideia<br>merece um lugar calmo.</h1>
+          <p>Escreva, dite e organize suas notas em um só lugar — tudo guardado no seu computador.</p>
+          <button class="primary-btn" id="emptyNewNote">
+            <svg class="icon"><use href="#i-plus"></use></svg>
+            Criar primeira nota
+          </button>
+          <div class="empty-hints">
+            <span><kbd>Ctrl</kbd><kbd>N</kbd> nova nota</span>
+            <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>V</kbd> ditar por voz</span>
+          </div>
+        </section>
+
+        <section class="editor glass" id="editor" hidden>
+          <header class="editor-head">
+            <input id="noteTitle" class="note-title" type="text" placeholder="Sem título" maxlength="300" spellcheck="false" aria-label="Título da nota">
+            <div class="editor-actions">
+              <button class="icon-btn voice-toggle" id="voiceBtn" title="Ditar por voz (Ctrl+Shift+V)" aria-label="Ditar por voz" aria-pressed="false">
+                <svg class="icon"><use href="#i-mic"></use></svg>
+              </button>
+              <button class="icon-btn" id="spellBtn" title="Revisar ortografia" aria-label="Revisar ortografia">
+                <span class="spell-glyph" aria-hidden="true">abc</span>
+              </button>
+              <button class="icon-btn" id="exportBtn" title="Exportar nota" aria-label="Exportar nota">
+                <svg class="icon"><use href="#i-download"></use></svg>
+              </button>
+              <button class="icon-btn icon-btn-danger" id="deleteBtn" title="Excluir nota" aria-label="Excluir nota">
+                <svg class="icon"><use href="#i-trash"></use></svg>
+              </button>
+            </div>
+          </header>
+
+          <textarea id="noteBody" class="note-body" placeholder="Comece a escrever…" spellcheck="true" lang="pt-BR" aria-label="Conteúdo da nota"></textarea>
+
+          <footer class="editor-foot">
+            <div class="foot-stats">
+              <span id="wordCount">0 palavras</span>
+              <span class="stat-dot"></span>
+              <span id="charCount">0 caracteres</span>
+            </div>
+            <div class="foot-tools">
+              <button class="font-btn" id="fontDown" aria-label="Diminuir texto">A−</button>
+              <span class="font-label" id="fontSizeLabel">16</span>
+              <button class="font-btn" id="fontUp" aria-label="Aumentar texto">A+</button>
+            </div>
+          </footer>
+        </section>
+
+        <div class="voice-dock glass" id="voiceDock" hidden>
+          <div class="voice-orb" id="voiceOrb">
+            <span class="voice-ring"></span>
+            <span class="voice-ring voice-ring-2"></span>
+            <svg class="icon"><use href="#i-mic"></use></svg>
+          </div>
+          <div class="voice-main">
+            <div class="voice-head">
+              <span class="voice-status" id="voiceStatus">Ouvindo…</span>
+              <span class="voice-lang"><span class="voice-lang-dot"></span>Português (Brasil) · local</span>
+            </div>
+            <canvas class="voice-wave" id="voiceWave"></canvas>
+            <p class="voice-partial" id="voicePartial">Fale algo…</p>
+          </div>
+          <button class="voice-stop" id="voiceStop">
+            <svg class="icon"><use href="#i-stop"></use></svg>
+            Parar
+          </button>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Settings -->
+  <div class="modal" id="settingsModal" hidden>
+    <div class="modal-backdrop" id="settingsBackdrop"></div>
+    <div class="modal-card glass">
+      <header class="modal-head">
+        <div>
+          <p class="eyebrow">Preferências</p>
+          <h2>Ajustes</h2>
+        </div>
+        <button class="icon-btn" id="settingsClose" aria-label="Fechar ajustes">
+          <svg class="icon"><use href="#i-close"></use></svg>
+        </button>
+      </header>
+
+      <div class="modal-body">
+        <section class="setting-group">
+          <h3><svg class="icon"><use href="#i-spark"></use></svg>Aparência</h3>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-title">Tema</span>
+              <span class="setting-sub">Escolha como o vidro se ilumina.</span>
+            </div>
+            <div class="segmented" id="themeSegmented" role="group" aria-label="Tema">
+              <button data-theme-value="dark">Escuro</button>
+              <button data-theme-value="light">Claro</button>
+              <button data-theme-value="system">Sistema</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-title">Tamanho do texto</span>
+              <span class="setting-sub">Confortável para longas sessões.</span>
+            </div>
+            <div class="range-wrap">
+              <input id="fontRange" type="range" min="13" max="24" step="1">
+              <span class="range-value" id="fontRangeLabel">16</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="setting-group">
+          <h3><svg class="icon"><use href="#i-mic"></use></svg>Voz</h3>
+          <div class="voice-info">
+            <div class="voice-info-main">
+              <span class="setting-title">Ditado por voz</span>
+              <span class="setting-sub">Reconhecimento local com o modelo em português (Brasil). Seu áudio não sai deste computador.</span>
+            </div>
+            <span class="chip chip-online"><span></span>Local</span>
+          </div>
+          <p class="setting-hint">Ative pelo botão de microfone no editor ou com <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>V</kbd>. Na primeira vez, o modelo leva alguns segundos para carregar.</p>
+          <div class="corrections-field">
+            <label class="setting-title" for="correctionsInput">Correções de ditado <span class="corrections-badge">opcional</span></label>
+            <span class="setting-sub">Uma regra por linha, no formato <code>ouvido = escrito</code>. Vale para palavras ou frases inteiras.</span>
+            <textarea id="correctionsInput" class="corrections-input" rows="3" spellcheck="false" placeholder="norte = Notes&#10;vós = voz"></textarea>
+          </div>
+          <p class="setting-hint">O botão <strong>abc</strong> no editor revisa a nota inteira, inclusive o texto ditado. Onde o sistema tem dicionário nativo, palavras erradas também ficam sublinhadas e com sugestões no botão direito.</p>
+        </section>
+
+        <section class="setting-group">
+          <h3><svg class="icon"><use href="#i-folder"></use></svg>Suas notas</h3>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-title">Armazenamento local</span>
+              <span class="setting-sub">Salvas em arquivo JSON na pasta de dados do aplicativo.</span>
+            </div>
+            <button class="ghost-btn" id="openDataBtn">Abrir pasta</button>
+          </div>
+        </section>
+
+        <section class="setting-group">
+          <h3><svg class="icon"><use href="#i-note"></use></svg>Sobre</h3>
+          <div class="about-grid">
+            <div><span class="about-label">Versão</span><span id="aboutVersion">1.0.0</span></div>
+            <div><span class="about-label">Sistema</span><span id="aboutPlatform">Desktop</span></div>
+            <div><span class="about-label">Electron</span><span id="aboutElectron">—</span></div>
+            <div><span class="about-label">Voz</span><span class="chip">Vosk · pt-BR</span></div>
+            <div><span class="about-label">Corretor</span><span class="chip">VERO · pt-BR</span></div>
+          </div>
+        </section>
+      </div>
+
+      <footer class="modal-foot">
+        <span class="modal-foot-note">Vidro Notes · feito com calma.</span>
+        <button class="primary-btn" id="settingsDone">Pronto</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Confirm delete -->
+  <div class="modal" id="confirmModal" hidden>
+    <div class="modal-backdrop" id="confirmBackdrop"></div>
+    <div class="modal-card glass confirm-card">
+      <div class="confirm-icon">
+        <svg class="icon"><use href="#i-trash"></use></svg>
+      </div>
+      <h2 id="confirmTitle">Excluir nota?</h2>
+      <p id="confirmMessage">Essa ação não pode ser desfeita.</p>
+      <div class="confirm-actions">
+        <button class="ghost-btn" id="confirmCancel">Cancelar</button>
+        <button class="danger-btn" id="confirmOk">Excluir</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Spell checker -->
+  <div class="modal" id="spellModal" hidden>
+    <div class="modal-backdrop" id="spellBackdrop"></div>
+    <div class="modal-card glass spell-card">
+      <header class="modal-head">
+        <div>
+          <p class="eyebrow">Revisão</p>
+          <h2>Corretor ortográfico</h2>
+        </div>
+        <button class="icon-btn" id="spellClose" aria-label="Fechar corretor">
+          <svg class="icon"><use href="#i-close"></use></svg>
+        </button>
+      </header>
+      <div class="modal-body spell-body" id="spellBody"></div>
+      <footer class="modal-foot">
+        <span class="modal-foot-note">Dicionário VERO · português (Brasil) · offline</span>
+        <button class="primary-btn" id="spellDone">Concluir</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Updates -->
+  <div class="modal" id="updateModal" hidden>
+    <div class="modal-backdrop" id="updateBackdrop"></div>
+    <div class="modal-card glass update-card">
+      <header class="modal-head">
+        <div>
+          <p class="eyebrow">Versão</p>
+          <h2>Atualizações</h2>
+        </div>
+        <button class="icon-btn" id="updateClose" aria-label="Fechar atualizações">
+          <svg class="icon"><use href="#i-close"></use></svg>
+        </button>
+      </header>
+      <div class="modal-body update-body">
+        <div class="update-hero">
+          <span class="update-orb"><svg class="icon"><use href="#i-download"></use></svg></span>
+          <div class="update-hero-copy">
+            <span class="update-title" id="updateTitle">Vidro Notes</span>
+            <span class="update-sub" id="updateSub">Verifique se há uma versão nova.</span>
+          </div>
+        </div>
+        <div class="update-progress" id="updateProgress" hidden>
+          <div class="update-progress-bar" id="updateProgressBar"></div>
+        </div>
+        <p class="update-note" id="updateNote" hidden></p>
+      </div>
+      <footer class="modal-foot">
+        <button class="ghost-btn" id="updateReleases">Ver no GitHub</button>
+        <button class="primary-btn" id="updateAction">Verificar atualizações</button>
+      </footer>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <!-- Icon sprite -->
+  <svg class="sprite" aria-hidden="true" width="0" height="0">
+    <symbol id="i-note" viewBox="0 0 24 24">
+      <path d="M6 3.5h9.5L19 7v13.5H6Z"/>
+      <path d="M15 3.5V7h4"/>
+      <path d="M9 11h7M9 14.5h7M9 18h4.5"/>
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14"/>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="6.5"/>
+      <path d="m16 16 4.5 4.5"/>
+    </symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24">
+      <rect x="9" y="3" width="6" height="11" rx="3"/>
+      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7"/>
+    </symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24">
+      <rect x="6.5" y="6.5" width="11" height="11" rx="2.6" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24">
+      <path d="M4.5 7h15M9.5 7V5.2A1.2 1.2 0 0 1 10.7 4h2.6a1.2 1.2 0 0 1 1.2 1.2V7M6.5 7l.8 11.3a2 2 0 0 0 2 1.7h5.4a2 2 0 0 0 2-1.7L17.5 7"/>
+      <path d="M10 11v5M14 11v5"/>
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24">
+      <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/>
+      <path d="M5 19.5h14"/>
+    </symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24">
+      <path d="M12 16V5M7.5 9.5 12 5l4.5 4.5"/>
+      <path d="M5 19.5h14"/>
+    </symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24">
+      <path d="M4 7h9M18.5 7H20M4 17h3M12.5 17H20"/>
+      <circle cx="15.5" cy="7" r="2.2"/>
+      <circle cx="9.5" cy="17" r="2.2"/>
+    </symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24">
+      <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>
+    </symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24">
+      <path d="M12 3.5c.6 4.6 2.9 6.9 7.5 7.5-4.6.6-6.9 2.9-7.5 7.5-.6-4.6-2.9-6.9-7.5-7.5 4.6-.6 6.9-2.9 7.5-7.5Z"/>
+      <path d="M18.5 16.5c.2 1.6 1 2.4 2.5 2.6-1.5.2-2.3 1-2.5 2.6-.2-1.6-1-2.4-2.5-2.6 1.5-.2 2.3-1 2.5-2.6Z"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24">
+      <path d="m5 12.5 4.5 4.5L19 7"/>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24">
+      <path d="M6 6l12 12M18 6 6 18"/>
+    </symbol>
+    <symbol id="i-minimize" viewBox="0 0 24 24">
+      <path d="M5 12h14"/>
+    </symbol>
+    <symbol id="i-maximize" viewBox="0 0 24 24">
+      <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+    </symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24">
+      <rect x="5.5" y="9" width="9.5" height="9.5" rx="1.5"/>
+      <path d="M9 5.5h8a1.5 1.5 0 0 1 1.5 1.5v8"/>
+    </symbol>
+  </svg>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

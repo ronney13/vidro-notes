@@ -26,7 +26,7 @@ echo "==> Copying project to ${BUILD_DIR}"
 rm -rf "${BUILD_DIR}"
 mkdir -p "${BUILD_DIR}"
 cd "${SRC_DIR}"
-tar -cf - --exclude node_modules --exclude dist . | tar -xf - -C "${BUILD_DIR}"
+tar -cf - --exclude node_modules --exclude dist --exclude .git . | tar -xf - -C "${BUILD_DIR}"
 
 cd "${BUILD_DIR}"
 echo "==> Installing dependencies"
@@ -47,6 +47,6 @@ done
 
 echo "==> Copying artifacts back to ${SRC_DIR}/dist"
 mkdir -p "${SRC_DIR}/dist"
-cp -f dist/*.AppImage dist/*.deb dist/*.rpm dist/*.pacman dist/*.pkg.tar.zst "${SRC_DIR}/dist/" 2>/dev/null || true
-ls -lh "${SRC_DIR}/dist" | grep -Ei 'appimage|\.deb|\.rpm|\.pacman|pkg\.tar' || true
+cp -f dist/*.AppImage dist/*.deb dist/*.rpm dist/*.pacman dist/*.pkg.tar.zst dist/latest-linux.yml "${SRC_DIR}/dist/" 2>/dev/null || true
+ls -lh "${SRC_DIR}/dist" | grep -Ei 'appimage|\.deb|\.rpm|\.pacman|pkg\.tar|latest-linux' || true
 exit "${STATUS}"

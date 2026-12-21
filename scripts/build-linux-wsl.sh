@@ -35,7 +35,9 @@ npm install --no-audit --no-fund
 echo "==> Building Linux targets"
 mkdir -p dist
 STATUS=0
-for target in AppImage deb rpm pacman; do
+# AppImage goes last: it is the auto-updatable format, and the final
+# latest-linux.yml must describe the AppImage, not another package.
+for target in deb rpm pacman AppImage; do
   echo "--- ${target}"
   if npx electron-builder --linux "${target}"; then
     echo "    ${target} ok"

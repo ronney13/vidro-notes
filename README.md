@@ -3,6 +3,8 @@
 Bloco de notas para desktop com visual **liquid glass** e **ditado por voz offline em português**.
 Feito para Windows 11 e Linux (Ubuntu, Linux Mint e outras distribuições).
 
+Repositório oficial: **https://github.com/ronney13/vidro-notes**
+
 ![Electron](https://img.shields.io/badge/Electron-45-2b2b3c)
 ![Windows](https://img.shields.io/badge/Windows-11-0078d4)
 ![Linux](https://img.shields.io/badge/Linux-Ubuntu%20%7C%20Mint-f4a728)
@@ -23,12 +25,15 @@ Os arquivos finais ficam na pasta `dist/`:
 
 | Sistema | Arquivo | Formato |
 | --- | --- | --- |
-| Windows 11 | `Vidro-Notes-1.0.0-x64-Setup.exe` | Instalador NSIS |
-| Windows 11 | `Vidro-Notes-1.0.0-x64.msi` | Pacote MSI |
-| Qualquer Linux | `Vidro Notes-1.0.0.AppImage` | AppImage portátil |
-| Ubuntu / Linux Mint / Debian | `vidro-notes_1.0.0_amd64.deb` | pacote `.deb` |
-| Fedora / openSUSE | `vidro-notes-1.0.0.x86_64.rpm` | pacote `.rpm` |
-| Arch / Manjaro | `vidro-notes-1.0.0.pacman` | pacote `.pacman` |
+| Windows 11 | `Vidro-Notes-1.1.0-x64-Setup.exe` | Instalador NSIS (com atualização) |
+| Windows 11 | `Vidro-Notes-1.1.0-x64.msi` | Pacote MSI |
+| Qualquer Linux | `Vidro-Notes-1.1.0.AppImage` | AppImage portátil (com atualização) |
+| Ubuntu / Linux Mint / Debian | `vidro-notes_1.1.0_amd64.deb` | pacote `.deb` |
+| Fedora / openSUSE | `vidro-notes-1.1.0.x86_64.rpm` | pacote `.rpm` |
+| Arch / Manjaro | `vidro-notes-1.1.0.pacman` | pacote `.pacman` |
+
+As versões publicadas também ficam em
+[GitHub Releases](https://github.com/ronney13/vidro-notes/releases).
 
 ### Como instalar
 
@@ -88,6 +93,16 @@ sem diferenciar maiúsculas de minúsculas.
 
 O modelo não adiciona pontuação sozinho; use os comandos de voz ou o campo de correções.
 O texto final continua editável normalmente.
+
+## Atualizações
+
+O botão **Atualizar** na barra lateral verifica o GitHub Releases, baixa a nova versão e instala
+quando você quiser (nada é baixado sem você pedir). No Windows (NSIS) e no AppImage a atualização
+é automática; nos pacotes `.deb`, `.rpm` e `.pacman`, use o gerenciador de pacotes ou o link do GitHub.
+
+## Roadmap
+
+- Android: planejado para uma próxima versão.
 
 ## Corretor ortográfico
 

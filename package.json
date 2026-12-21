@@ -1,7 +1,7 @@
 {
   "name": "vidro-notes",
   "productName": "Vidro Notes",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Bloco de notas elegante com ditado por voz e liquid glass para Windows 11 e Linux.",
   "main": "electron/main.js",
   "author": {
@@ -29,7 +29,7 @@
     "dist:win:msi": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Targets msi",
     "dist:linux": "npm run icons && npm run build:renderer && electron-builder --linux AppImage deb",
     "dist:dir": "npm run icons && npm run build:renderer && electron-builder --dir",
-    "test": "node scripts/test-dictation.mjs && node scripts/test-spell.mjs"
+    "test": "node scripts/test-dictation.mjs && node scripts/test-spell.mjs && node scripts/test-ai.mjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

@@ -7,6 +7,7 @@ import {
   capitalizeSentences,
 } from './dictation.mjs';
 import { replaceWord } from './spell.mjs';
+import { buildMessages, TRANSLATE_LANGUAGES } from './ai.mjs';
 
 const $ = (id) => document.getElementById(id);
 
@@ -35,6 +36,7 @@ const els = {
   noteBody: $('noteBody'),
   voiceBtn: $('voiceBtn'),
   spellBtn: $('spellBtn'),
+  aiBtn: $('aiBtn'),
   exportBtn: $('exportBtn'),
   deleteBtn: $('deleteBtn'),
   wordCount: $('wordCount'),
@@ -47,7 +49,10 @@ const els = {
   voiceStatus: $('voiceStatus'),
   voicePartial: $('voicePartial'),
   voiceWave: $('voiceWave'),
+  voiceTime: $('voiceTime'),
   voiceStop: $('voiceStop'),
+  recordingsBar: $('recordingsBar'),
+  saveAudioToggle: $('saveAudioToggle'),
 
   settingsModal: $('settingsModal'),
   settingsBackdrop: $('settingsBackdrop'),
@@ -75,6 +80,31 @@ const els = {
   spellDone: $('spellDone'),
   spellBody: $('spellBody'),
 
+  aiModal: $('aiModal'),
+  aiBackdrop: $('aiBackdrop'),
+  aiClose: $('aiClose'),
+  aiProviderChip: $('aiProviderChip'),
+  aiActions: $('aiActions'),
+  aiTranslateRow: $('aiTranslateRow'),
+  aiLanguage: $('aiLanguage'),
+  aiTranslateGo: $('aiTranslateGo'),
+  aiOutput: $('aiOutput'),
+  aiAskForm: $('aiAskForm'),
+  aiAskInput: $('aiAskInput'),
+  aiSend: $('aiSend'),
+  aiStatus: $('aiStatus'),
+  aiCopy: $('aiCopy'),
+  aiInsert: $('aiInsert'),
+  aiReplace: $('aiReplace'),
+  aiProviderSegmented: $('aiProviderSegmented'),
+  aiLocalGroup: $('aiLocalGroup'),
+  aiOnlineGroup: $('aiOnlineGroup'),
+  aiLocalBase: $('aiLocalBase'),
+  aiLocalModel: $('aiLocalModel'),
+  aiApiBase: $('aiApiBase'),
+  aiApiKey: $('aiApiKey'),
+  aiApiModel: $('aiApiModel'),
+
   updateBtn: $('updateBtn'),
   updateModal: $('updateModal'),
   updateBackdrop: $('updateBackdrop'),
@@ -93,7 +123,7 @@ const els = {
 const state = {
   notes: [],
   currentId: null,
-  settings: { theme: 'dark', fontSize: 16, lastNoteId: '', corrections: [] },
+  settings: { theme: 'dark', fontSize: 16, lastNoteId: '', corrections: [], saveAudio: true },
   search: '',
   saveTimer: null,
   saveDeadline: 0,
@@ -120,6 +150,19 @@ const updater = {
   autoTimer: null,
 };
 
+const audioPlayer = new Audio();
+const audioUrls = new Map();
+let playingRecording = null;
+let voiceTimer = null;
+let voiceStartedAt = 0;
+
+const ai = {
+  busy: false,
+  lastAnswer: '',
+  anchorStart: 0,
+  anchorEnd: 0,
+};
+
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
@@ -142,6 +185,22 @@ function currentNote() {
 
 function plural(value, singular, pluralForm) {
   return `${value} ${value === 1 ? singular : pluralForm}`;
+}
+
+function formatDuration(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  return `${minutes}:${String(rest).padStart(2, '0')}`;
+}
+
+function svgIcon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'icon');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', name);
+  svg.append(use);
+  return svg;
 }
 
 function relativeDate(timestamp) {
@@ -279,11 +338,14 @@ function showEmptyState() {
   state.currentId = null;
   els.editor.hidden = true;
   els.editorEmpty.hidden = false;
+  els.recordingsBar.hidden = true;
   renderNotes();
 }
 
 async function openNote(id, options = {}) {
   if (id === state.currentId && !options.force) return;
+  if (!audioPlayer.paused) audioPlayer.pause();
+  playingRecording = null;
   await flushSave();
   if (state.voice.active || !els.voiceDock.hidden) await stopVoice();
 
@@ -297,6 +359,7 @@ async function openNote(id, options = {}) {
   els.editorEmpty.hidden = true;
   setSaveChip('saved');
   updateCounts();
+  renderRecordings();
   if (els.notesList.querySelector(`.note-item[data-id="${CSS.escape(id)}"]`)) setActiveNoteItem(id);
   else renderNotes();
   persistSettings({ lastNoteId: id });
@@ -534,6 +597,7 @@ function onVoiceState(status) {
     els.voiceStatus.textContent = 'Ouvindo…';
     els.voicePartial.textContent = 'Fale algo…';
     wave.loading = false;
+    startVoiceTimer();
   }
 }
 
@@ -548,6 +612,7 @@ function onVoiceError(message) {
   els.voiceBtn.setAttribute('aria-pressed', 'false');
   wave.loading = false;
   stopWave();
+  stopVoiceTimer();
   toast(message, 'error');
   clearTimeout(state.voice.errorTimer);
   // Only dismiss the dock if a new dictation has not started in the meantime.
@@ -567,6 +632,7 @@ function dismissVoiceUi() {
   els.voicePartial.textContent = 'Fale algo…';
   els.voiceStatus.textContent = 'Ouvindo…';
   stopWave();
+  stopVoiceTimer();
 }
 
 async function startVoice() {
@@ -601,7 +667,7 @@ async function startVoice() {
   try {
     const engine = await ensureVoice();
     if (!state.voice.active) return;
-    await engine.start();
+    await engine.start({ record: state.settings.saveAudio !== false });
   } catch (error) {
     onVoiceError(error?.message || 'Não foi possível carregar o motor de voz.');
   }
@@ -622,13 +688,133 @@ async function stopVoice() {
   els.voicePartial.textContent = 'Fale algo…';
   els.voiceStatus.textContent = 'Ouvindo…';
   stopWave();
-  if (voice) await voice.stop();
+  stopVoiceTimer();
+  const captured = voice ? await voice.stop() : null;
+  if (captured) await saveVoiceRecording(captured);
 }
 
 async function toggleVoice() {
   if (state.voice.active) await stopVoice();
   else await startVoice();
 }
+
+/* Recordings -------------------------------------------------------- */
+
+function renderRecordings() {
+  const recordings = currentNote()?.recordings || [];
+  els.recordingsBar.hidden = recordings.length === 0;
+  els.recordingsBar.replaceChildren(...recordings.map(recordingChip));
+}
+
+function recordingChip(recording) {
+  const isPlaying = playingRecording === recording.file && !audioPlayer.paused;
+  const chip = document.createElement('div');
+  chip.className = `recording-chip${isPlaying ? ' is-playing' : ''}`;
+  chip.dataset.file = recording.file;
+
+  const play = document.createElement('button');
+  play.type = 'button';
+  play.className = 'recording-play';
+  play.setAttribute('aria-label', isPlaying ? 'Pausar gravação' : 'Reproduzir gravação');
+  play.append(svgIcon(isPlaying ? '#i-pause' : '#i-play'));
+  const time = document.createElement('span');
+  time.textContent = formatDuration(recording.duration);
+  play.append(time);
+  play.addEventListener('click', () => toggleRecording(recording));
+
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'recording-remove';
+  remove.setAttribute('aria-label', 'Excluir gravação');
+  remove.textContent = '×';
+  remove.addEventListener('click', () => removeRecording(recording));
+
+  chip.append(play, remove);
+  return chip;
+}
+
+async function toggleRecording(recording) {
+  try {
+    if (playingRecording === recording.file && !audioPlayer.paused) {
+      audioPlayer.pause();
+      return;
+    }
+    let url = audioUrls.get(recording.file);
+    if (!url) {
+      const bytes = await window.vidro.recordings.read(recording.file);
+      url = URL.createObjectURL(new Blob([bytes], { type: recording.mime || 'audio/webm' }));
+      audioUrls.set(recording.file, url);
+    }
+    if (playingRecording !== recording.file) {
+      audioPlayer.pause();
+      audioPlayer.src = url;
+      playingRecording = recording.file;
+    }
+    await audioPlayer.play();
+  } catch {
+    toast('Não foi possível reproduzir a gravação.', 'error');
+  }
+  renderRecordings();
+}
+
+async function removeRecording(recording) {
+  const note = currentNote();
+  if (!note) return;
+  if (playingRecording === recording.file) {
+    audioPlayer.pause();
+    audioPlayer.removeAttribute('src');
+    audioPlayer.load();
+    playingRecording = null;
+  }
+  const url = audioUrls.get(recording.file);
+  if (url) {
+    URL.revokeObjectURL(url);
+    audioUrls.delete(recording.file);
+  }
+  await window.vidro.recordings.remove(note.id, recording.file);
+  note.recordings = (note.recordings || []).filter((item) => item.file !== recording.file);
+  renderRecordings();
+}
+
+async function saveVoiceRecording(captured) {
+  const note = currentNote();
+  if (!note || state.settings.saveAudio === false) return;
+  try {
+    const saved = await window.vidro.recordings.save({
+      noteId: note.id,
+      data: captured.data,
+      mime: captured.mime,
+      duration: captured.duration,
+    });
+    if (!saved) return;
+    note.recordings = [...(note.recordings || []), saved];
+    renderRecordings();
+    toast(`Gravação salva · ${formatDuration(saved.duration)}`);
+  } catch {
+    toast('Não foi possível salvar a gravação.', 'error');
+  }
+}
+
+function startVoiceTimer() {
+  stopVoiceTimer();
+  voiceStartedAt = Date.now();
+  els.voiceTime.textContent = '00:00';
+  voiceTimer = setInterval(() => {
+    els.voiceTime.textContent = formatDuration((Date.now() - voiceStartedAt) / 1000);
+  }, 500);
+}
+
+function stopVoiceTimer() {
+  if (voiceTimer) clearInterval(voiceTimer);
+  voiceTimer = null;
+}
+
+audioPlayer.addEventListener('ended', () => {
+  playingRecording = null;
+  renderRecordings();
+});
+audioPlayer.addEventListener('play', () => renderRecordings());
+audioPlayer.addEventListener('pause', () => renderRecordings());
 
 /* Waveform canvas -------------------------------------------------- */
 
@@ -741,6 +927,8 @@ function openSettings() {
   els.correctionsInput.value = (state.settings.corrections || [])
     .map((rule) => `${rule.from} = ${rule.to}`)
     .join('\n');
+  els.saveAudioToggle.checked = state.settings.saveAudio !== false;
+  syncAiSettings();
   els.settingsModal.hidden = false;
 }
 
@@ -911,6 +1099,175 @@ function checkSpellEmpty() {
 
 function closeSpellModal() {
   els.spellModal.hidden = true;
+}
+
+/* ------------------------------------------------------------------ */
+/* AI assistant                                                        */
+/* ------------------------------------------------------------------ */
+
+const AI_ACTION_LABELS = {
+  summarize: 'Resumir a nota',
+  improve: 'Corrigir e melhorar o texto',
+  continue: 'Continuar escrevendo',
+  translate: 'Traduzir o texto',
+  title: 'Gerar um título',
+};
+
+function aiProviderLabel() {
+  const local = state.settings.aiProvider !== 'online';
+  const model = local ? state.settings.aiLocalModel : state.settings.aiApiModel;
+  const short = model ? String(model).split('/').pop() : '';
+  return `${local ? 'Local' : 'Online'}${short ? ` · ${short}` : ''}`;
+}
+
+function aiPlaceholder(text) {
+  const p = document.createElement('p');
+  p.className = 'ai-placeholder';
+  p.textContent = text;
+  return p;
+}
+
+function openAiModal() {
+  if (!currentNote()) return;
+  ai.busy = false;
+  ai.lastAnswer = '';
+  ai.anchorStart = els.noteBody.selectionStart ?? els.noteBody.value.length;
+  ai.anchorEnd = els.noteBody.selectionEnd ?? ai.anchorStart;
+  els.aiProviderChip.textContent = aiProviderLabel();
+  els.aiTranslateRow.hidden = true;
+  els.aiOutput.replaceChildren(aiPlaceholder('Escolha uma ação ou pergunte algo sobre esta nota.'));
+  setAiStatus('');
+  updateAiControls();
+  els.aiModal.hidden = false;
+}
+
+function closeAiModal() {
+  els.aiModal.hidden = true;
+}
+
+function setAiStatus(text, kind = '') {
+  els.aiStatus.textContent = text || 'Suas notas ficam neste computador.';
+  els.aiStatus.classList.toggle('is-busy', kind === 'busy');
+  els.aiStatus.classList.toggle('is-error', kind === 'error');
+}
+
+function updateAiControls() {
+  for (const button of els.aiActions.querySelectorAll('button')) button.disabled = ai.busy;
+  els.aiAskInput.disabled = ai.busy;
+  els.aiSend.disabled = ai.busy;
+  els.aiTranslateGo.disabled = ai.busy;
+  const hasAnswer = Boolean(ai.lastAnswer);
+  els.aiCopy.disabled = ai.busy || !hasAnswer;
+  els.aiInsert.disabled = ai.busy || !hasAnswer;
+  els.aiReplace.disabled = ai.busy || !hasAnswer;
+}
+
+function appendAiMessage(role, text) {
+  const block = document.createElement('div');
+  block.className = `ai-message${role === 'assistant' ? ' is-answer' : ''}`;
+  const label = document.createElement('span');
+  label.className = 'ai-message-role';
+  label.textContent = role === 'assistant' ? 'IA' : 'Você';
+  const content = document.createElement('p');
+  content.textContent = text;
+  block.append(label, content);
+  els.aiOutput.append(block);
+  els.aiOutput.scrollTop = els.aiOutput.scrollHeight;
+  return block;
+}
+
+function cleanAiError(error) {
+  const message = String(error?.message || error || '');
+  return message.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '') || 'Algo deu errado.';
+}
+
+async function runAiAction(action, options = {}) {
+  if (ai.busy) return;
+  if (!currentNote()) return;
+  const noteText = els.noteBody.value;
+  if (action !== 'ask' && !noteText.trim()) {
+    toast('Escreva algo na nota primeiro.', 'error');
+    return;
+  }
+  if (action === 'ask' && !String(options.question || '').trim()) return;
+
+  ai.busy = true;
+  updateAiControls();
+  setAiStatus('Gerando resposta…', 'busy');
+  appendAiMessage('user', action === 'ask' ? options.question : (AI_ACTION_LABELS[action] || action));
+  const pending = appendAiMessage('assistant', 'Pensando…');
+  pending.classList.add('is-loading');
+
+  try {
+    const answer = await window.vidro.ai.complete({
+      messages: buildMessages({
+        action,
+        note: noteText,
+        question: options.question,
+        language: options.language,
+      }),
+    });
+    pending.classList.remove('is-loading');
+    pending.querySelector('p').textContent = answer;
+    ai.lastAnswer = answer;
+    setAiStatus('Resposta gerada. Você decide o que fazer com ela.');
+  } catch (error) {
+    pending.classList.remove('is-loading');
+    pending.classList.add('is-error');
+    pending.querySelector('p').textContent = cleanAiError(error);
+    setAiStatus('Não foi possível gerar a resposta.', 'error');
+  } finally {
+    ai.busy = false;
+    updateAiControls();
+  }
+}
+
+function applyAiResult(mode) {
+  if (!ai.lastAnswer) return;
+  const ta = els.noteBody;
+  if (mode === 'replace') {
+    // setRangeText keeps the textarea undo history (Ctrl+Z) intact.
+    ta.setRangeText(ai.lastAnswer, 0, ta.value.length, 'end');
+  } else {
+    const start = Math.min(ai.anchorStart, ta.value.length);
+    const end = Math.min(ai.anchorEnd, ta.value.length);
+    ta.setRangeText(ai.lastAnswer, start, end, 'end');
+  }
+
+  const note = currentNote();
+  if (note) {
+    note.body = ta.value;
+    note.updatedAt = Date.now();
+    updateNoteItem(note);
+  }
+  updateCounts();
+  scheduleSave();
+  closeAiModal();
+  toast(mode === 'replace' ? 'Nota substituída pela IA.' : 'Texto da IA inserido.');
+}
+
+async function copyAiAnswer() {
+  if (!ai.lastAnswer) return;
+  try {
+    await navigator.clipboard.writeText(ai.lastAnswer);
+    toast('Resposta copiada.');
+  } catch {
+    toast('Não foi possível copiar.', 'error');
+  }
+}
+
+function syncAiSettings() {
+  const local = state.settings.aiProvider !== 'online';
+  for (const button of els.aiProviderSegmented.querySelectorAll('button')) {
+    button.classList.toggle('is-active', button.dataset.aiProvider === (local ? 'local' : 'online'));
+  }
+  els.aiLocalGroup.hidden = !local;
+  els.aiOnlineGroup.hidden = local;
+  els.aiLocalBase.value = state.settings.aiLocalBase || '';
+  els.aiLocalModel.value = state.settings.aiLocalModel || '';
+  els.aiApiBase.value = state.settings.aiApiBase || '';
+  els.aiApiKey.value = state.settings.aiApiKey || '';
+  els.aiApiModel.value = state.settings.aiApiModel || '';
 }
 
 /* ------------------------------------------------------------------ */
@@ -1173,6 +1530,29 @@ function bindSettings() {
     commitCorrections();
   });
 
+  els.saveAudioToggle.addEventListener('change', () => {
+    persistSettings({ saveAudio: els.saveAudioToggle.checked });
+  });
+
+  els.aiProviderSegmented.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-ai-provider]');
+    if (!button) return;
+    persistSettings({ aiProvider: button.dataset.aiProvider });
+    syncAiSettings();
+  });
+
+  const commitAiInputs = () => persistSettings({
+    aiLocalBase: els.aiLocalBase.value.trim(),
+    aiLocalModel: els.aiLocalModel.value.trim(),
+    aiApiBase: els.aiApiBase.value.trim(),
+    aiApiKey: els.aiApiKey.value.trim(),
+    aiApiModel: els.aiApiModel.value.trim(),
+  });
+  for (const input of [els.aiLocalBase, els.aiLocalModel, els.aiApiBase, els.aiApiKey, els.aiApiModel]) {
+    input.addEventListener('change', commitAiInputs);
+    input.addEventListener('blur', commitAiInputs);
+  }
+
   els.openDataBtn.addEventListener('click', async () => {
     const result = await window.vidro.openDataFolder();
     if (!result.ok) toast('Não foi possível abrir a pasta.', 'error');
@@ -1190,6 +1570,47 @@ function bindSpell() {
   els.spellBackdrop.addEventListener('click', closeSpellModal);
 }
 
+function bindAi() {
+  els.aiBtn.addEventListener('click', openAiModal);
+  els.aiClose.addEventListener('click', closeAiModal);
+  els.aiBackdrop.addEventListener('click', closeAiModal);
+
+  els.aiActions.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-ai-action]');
+    if (!button || ai.busy) return;
+    const action = button.dataset.aiAction;
+    if (action === 'translate') {
+      els.aiTranslateRow.hidden = !els.aiTranslateRow.hidden;
+      if (!els.aiTranslateRow.hidden) els.aiLanguage.focus();
+      return;
+    }
+    runAiAction(action);
+  });
+
+  els.aiTranslateGo.addEventListener('click', () => {
+    runAiAction('translate', { language: els.aiLanguage.value });
+  });
+
+  els.aiAskForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const question = els.aiAskInput.value.trim();
+    if (!question || ai.busy) return;
+    els.aiAskInput.value = '';
+    runAiAction('ask', { question });
+  });
+
+  els.aiCopy.addEventListener('click', copyAiAnswer);
+  els.aiInsert.addEventListener('click', () => applyAiResult('insert'));
+  els.aiReplace.addEventListener('click', () => applyAiResult('replace'));
+
+  for (const language of TRANSLATE_LANGUAGES) {
+    const option = document.createElement('option');
+    option.value = language;
+    option.textContent = language.charAt(0).toUpperCase() + language.slice(1);
+    els.aiLanguage.append(option);
+  }
+}
+
 function bindConfirm() {
   els.confirmCancel.addEventListener('click', closeConfirm);
   els.confirmBackdrop.addEventListener('click', closeConfirm);
@@ -1205,7 +1626,7 @@ function bindShortcuts() {
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     const modalOpen = !els.settingsModal.hidden || !els.confirmModal.hidden
-      || !els.spellModal.hidden || !els.updateModal.hidden;
+      || !els.spellModal.hidden || !els.updateModal.hidden || !els.aiModal.hidden;
 
     if (mod && !event.shiftKey && key === 'n') {
       event.preventDefault();
@@ -1227,6 +1648,7 @@ function bindShortcuts() {
     } else if (event.key === 'Escape') {
       if (!els.confirmModal.hidden) closeConfirm();
       else if (!els.spellModal.hidden) closeSpellModal();
+      else if (!els.aiModal.hidden) closeAiModal();
       else if (!els.updateModal.hidden) closeUpdateModal();
       else if (!els.settingsModal.hidden) closeSettings();
       else if (state.voice.active) stopVoice();
@@ -1375,6 +1797,7 @@ async function init() {
   bindSidebar();
   bindSettings();
   bindSpell();
+  bindAi();
   bindConfirm();
   bindUpdates();
   bindShortcuts();

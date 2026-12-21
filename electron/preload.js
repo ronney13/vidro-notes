@@ -34,6 +34,16 @@ contextBridge.exposeInMainWorld('vidro', {
     addWord: (word) => ipcRenderer.invoke('spell:add-word', word),
   },
 
+  ai: {
+    complete: (payload) => ipcRenderer.invoke('ai:complete', payload),
+  },
+
+  recordings: {
+    save: (payload) => ipcRenderer.invoke('recordings:save', payload),
+    read: (file) => ipcRenderer.invoke('recordings:read', file),
+    remove: (noteId, file) => ipcRenderer.invoke('recordings:remove', { noteId, file }),
+  },
+
   update: {
     support: () => ipcRenderer.invoke('update:support'),
     state: () => ipcRenderer.invoke('update:state'),

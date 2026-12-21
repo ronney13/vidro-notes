@@ -28,6 +28,7 @@ if ($LASTEXITCODE -ne 0) { throw 'electron-builder failed.' }
 
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
-Copy-Item (Join-Path $outDir 'Vidro-Notes-*.exe'), (Join-Path $outDir 'Vidro-Notes-*.msi'), (Join-Path $outDir 'latest.yml'), (Join-Path $outDir '*.blockmap') $dist -Force -ErrorAction SilentlyContinue
-Get-ChildItem $dist | Where-Object { $_.Name -match 'Vidro-Notes.*\.(exe|msi)$' } |
+$version = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
+Copy-Item (Join-Path $outDir "Vidro-Notes-$version-*.exe"), (Join-Path $outDir "Vidro-Notes-$version-*.msi"), (Join-Path $outDir "Vidro-Notes-$version-*.exe.blockmap"), (Join-Path $outDir 'latest.yml') $dist -Force -ErrorAction SilentlyContinue
+Get-ChildItem $dist | Where-Object { $_.Name -match "Vidro-Notes-$version.*\.(exe|msi)$" } |
   Select-Object Name, @{ N = 'SizeMB'; E = { [math]::Round($_.Length / 1MB, 1) } }

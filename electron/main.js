@@ -34,6 +34,13 @@ const SETTINGS_DEFAULTS = {
   lastNoteId: '',
   corrections: [],
   personalWords: [],
+  saveAudio: true,
+  aiProvider: 'local',
+  aiLocalBase: 'http://127.0.0.1:11434/v1',
+  aiLocalModel: 'qwen2.5:1.5b',
+  aiApiBase: 'https://api.openai.com/v1',
+  aiApiKey: '',
+  aiApiModel: 'gpt-4o-mini',
 };
 
 const MAX_NOTE_LENGTH = 2_000_000;
@@ -97,7 +104,29 @@ function sanitizeSettings(value) {
         .map((word) => word.trim().slice(0, 80)))]
         .slice(0, 1000)
     : [];
+  settings.saveAudio = settings.saveAudio !== false;
+  settings.aiProvider = settings.aiProvider === 'online' ? 'online' : 'local';
+  settings.aiLocalBase = sanitizeAiUrl(settings.aiLocalBase, SETTINGS_DEFAULTS.aiLocalBase);
+  settings.aiApiBase = sanitizeAiUrl(settings.aiApiBase, SETTINGS_DEFAULTS.aiApiBase);
+  settings.aiLocalModel = cleanShort(settings.aiLocalModel, SETTINGS_DEFAULTS.aiLocalModel, 120);
+  settings.aiApiModel = cleanShort(settings.aiApiModel, SETTINGS_DEFAULTS.aiApiModel, 120);
+  settings.aiApiKey = typeof settings.aiApiKey === 'string' ? settings.aiApiKey.trim().slice(0, 500) : '';
   return settings;
+}
+
+function cleanShort(value, fallback, max) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return (text || fallback).slice(0, max);
+}
+
+function sanitizeAiUrl(value, fallback) {
+  try {
+    const url = new URL(String(value || '').trim());
+    if (!['http:', 'https:'].includes(url.protocol)) return fallback;
+    return url.toString().replace(/\/+$/, '');
+  } catch {
+    return fallback;
+  }
 }
 
 function getSettings() {
@@ -159,6 +188,32 @@ function welcomeNote() {
   };
 }
 
+const RECORDING_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
+
+function isSafeRecordingName(value) {
+  return typeof value === 'string' && RECORDING_NAME.test(value);
+}
+
+function recordingsDir() {
+  return path.join(app.getPath('userData'), 'recordings');
+}
+
+function sanitizeRecording(raw) {
+  if (!raw || typeof raw !== 'object' || !isSafeRecordingName(raw.file)) return null;
+  return {
+    id: typeof raw.id === 'string' ? raw.id.slice(0, 60) : raw.file,
+    file: raw.file,
+    mime: typeof raw.mime === 'string' ? raw.mime.slice(0, 60) : 'audio/webm',
+    duration: Math.max(0, Math.min(86400, Number(raw.duration) || 0)),
+    createdAt: Number(raw.createdAt) || Date.now(),
+  };
+}
+
+function sanitizeRecordings(value) {
+  if (!Array.isArray(value)) return [];
+  return value.map(sanitizeRecording).filter(Boolean).slice(-50);
+}
+
 function normalizeNote(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID();
@@ -167,6 +222,7 @@ function normalizeNote(raw) {
     id,
     title: cleanTitle(raw.title),
     body: cleanString(raw.body),
+    recordings: sanitizeRecordings(raw.recordings),
     createdAt: Number(raw.createdAt) || now,
     updatedAt: Number(raw.updatedAt) || now,
   };
@@ -229,9 +285,12 @@ async function updateNote(id, patch = {}) {
 
 async function deleteNote(id) {
   const notes = await readNotes();
-  const next = notes.filter((item) => item.id !== id);
-  if (next.length === notes.length) return false;
-  await writeNotes(next);
+  const note = notes.find((item) => item.id === id);
+  if (!note) return false;
+  for (const recording of note.recordings || []) {
+    await fsp.rm(path.join(recordingsDir(), recording.file), { force: true }).catch(() => {});
+  }
+  await writeNotes(notes.filter((item) => item.id !== id));
   return true;
 }
 
@@ -489,6 +548,22 @@ function createWindow() {
             await mainWindow.webContents.executeJavaScript("document.getElementById('updateBtn').click()");
             await new Promise((resolve) => setTimeout(resolve, 450));
           }
+          if (process.env.VIDRO_SHOT_DEMO === 'ai') {
+            await mainWindow.webContents.executeJavaScript(`(() => {
+              const ta = document.getElementById('noteBody');
+              ta.focus();
+              ta.select();
+              document.execCommand('insertText', false, 'Reunião de segunda: revisar o orçamento, fechar a proposta da Vidro e enviar os slides até quinta. Depois marcar almoço com o time.');
+              document.getElementById('aiBtn').click();
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 500));
+          }
+          if (process.env.VIDRO_SHOT_DEMO === 'aisettings') {
+            await mainWindow.webContents.executeJavaScript("document.getElementById('settingsBtn').click()");
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            await mainWindow.webContents.executeJavaScript("document.getElementById('aiProviderSegmented').scrollIntoView({ block: 'center' })");
+            await new Promise((resolve) => setTimeout(resolve, 400));
+          }
           if (process.env.VIDRO_SHOT_DEMO === 'spell' || process.env.VIDRO_SHOT_DEMO === 'spellcheck') {
             await mainWindow.webContents.executeJavaScript(`(() => {
               document.getElementById('noteTitle').value = 'Teste do corretor';
@@ -537,17 +612,59 @@ function createWindow() {
       setTimeout(async () => {
         const wavPath = path.join(app.getPath('temp'), 'vidro-voice-test.wav');
         const wavLiteral = JSON.stringify(fs.existsSync(wavPath) ? fs.readFileSync(wavPath).toString('base64') : '');
+
+        // Local OpenAI-compatible mock, so the AI path is tested without a key.
+        const http = require('node:http');
+        const mockAi = http.createServer((request, response) => {
+          request.on('data', () => {});
+          request.on('end', () => {
+            response.writeHead(200, { 'Content-Type': 'application/json' });
+            response.end(JSON.stringify({
+              choices: [{ message: { role: 'assistant', content: 'Resposta de teste da IA.' } }],
+            }));
+          });
+        });
+        await new Promise((resolve) => mockAi.listen(0, '127.0.0.1', resolve));
+        const mockAiPort = mockAi.address().port;
+
         try {
           const snapshot = await mainWindow.webContents.executeJavaScript(`(async () => {
             const api = window.vidro;
             const created = await api.notes.create({ title: 'Smoke', body: 'olá vidro' });
             const updated = await api.notes.update(created.id, { body: 'olá vidro, editado' });
             const listed = await api.notes.list();
+            const savedRecording = await api.recordings.save({
+              noteId: created.id,
+              data: new Uint8Array([1, 2, 3, 4, 5, 6]),
+              mime: 'audio/webm',
+              duration: 2.5,
+            });
+            const recordingBytes = savedRecording ? await api.recordings.read(savedRecording.file) : null;
             const removed = await api.notes.remove(created.id);
+            let recordingAfterDelete = 'none';
+            if (savedRecording) {
+              try {
+                await api.recordings.read(savedRecording.file);
+                recordingAfterDelete = 'still-there';
+              } catch {
+                recordingAfterDelete = 'removed';
+              }
+            }
             const after = await api.notes.list();
             await api.settings.set({ corrections: [{ from: 'norte', to: 'Notes' }], personalWords: ['Vidro'] });
             const savedSettings = (await api.notes.list()).settings;
             const settingsCheck = savedSettings.corrections.length + ':' + savedSettings.personalWords[0];
+            let aiCheck = 'skipped';
+            try {
+              await api.settings.set({
+                aiProvider: 'local',
+                aiLocalBase: 'http://127.0.0.1:${mockAiPort}/v1',
+                aiLocalModel: 'mock-model',
+              });
+              aiCheck = await api.ai.complete({ messages: [{ role: 'user', content: 'oi' }] });
+            } catch (error) {
+              aiCheck = 'failed: ' + (error && error.message ? error.message : error);
+            }
             let voiceCheck = 'hook unavailable';
             if (typeof window.__vidroVoiceModelTest === 'function') {
               try {
@@ -597,7 +714,9 @@ function createWindow() {
               listed: listed.notes.length,
               removed,
               after: after.notes.length,
+              recordingCheck: savedRecording ? ((recordingBytes?.length || 0) + ':' + recordingAfterDelete) : 'failed',
               settingsCheck,
+              aiCheck,
               voiceCheck,
               spellCheck,
               insertCheck,
@@ -609,6 +728,7 @@ function createWindow() {
         } catch (error) {
           console.error('[smoke] check failed', error);
         }
+        mockAi.close();
         app.quit();
       }, 3500);
     });
@@ -798,6 +918,123 @@ function registerIpc() {
   });
 
   ipcMain.handle('settings:set', (_event, patch) => setSettings(patch || {}));
+
+  ipcMain.handle('ai:complete', async (_event, payload = {}) => {
+    const settings = getSettings();
+    const local = settings.aiProvider !== 'online';
+    const base = local ? settings.aiLocalBase : settings.aiApiBase;
+    const model = local ? settings.aiLocalModel : settings.aiApiModel;
+    const key = local ? '' : settings.aiApiKey;
+
+    if (!local && !key) throw new Error('Configure uma chave de API em Ajustes → Inteligência artificial.');
+    if (!model) throw new Error('Escolha um modelo de IA em Ajustes.');
+    const messages = Array.isArray(payload.messages)
+      ? payload.messages
+          .filter((message) => message
+            && ['system', 'user', 'assistant'].includes(message.role)
+            && typeof message.content === 'string')
+          .slice(-20)
+          .map((message) => ({ role: message.role, content: message.content.slice(0, 40000) }))
+      : [];
+    if (!messages.length) throw new Error('Nada para enviar à IA.');
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 180000);
+    try {
+      const response = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(key ? { Authorization: `Bearer ${key}` } : {}),
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: 0.3,
+          max_tokens: 1200,
+          stream: false,
+        }),
+        signal: controller.signal,
+      });
+      const raw = await response.text();
+      if (!response.ok) {
+        throw new Error(`O provedor de IA respondeu ${response.status}: ${raw.slice(0, 240)}`);
+      }
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        throw new Error('Resposta inválida do provedor de IA.');
+      }
+      const content = data?.choices?.[0]?.message?.content;
+      if (typeof content !== 'string' || !content.trim()) throw new Error('A IA não retornou texto.');
+      return content.trim();
+    } catch (error) {
+      if (error?.name === 'AbortError') throw new Error('A IA demorou demais para responder.');
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  ipcMain.handle('recordings:save', async (_event, payload = {}) => {
+    const noteId = typeof payload.noteId === 'string' ? payload.noteId : '';
+    if (!noteId || !payload.data) return null;
+    const mime = typeof payload.mime === 'string' ? payload.mime.slice(0, 60) : 'audio/webm';
+    const extension = mime.includes('ogg') ? 'ogg'
+      : mime.includes('mp4') ? 'm4a'
+        : mime.includes('wav') ? 'wav' : 'webm';
+    const id = crypto.randomUUID();
+    const file = `${id}.${extension}`;
+    const dir = recordingsDir();
+    await fsp.mkdir(dir, { recursive: true });
+    await fsp.writeFile(path.join(dir, file), Buffer.from(payload.data));
+
+    const recording = {
+      id,
+      file,
+      mime,
+      duration: Math.max(0, Math.min(86400, Number(payload.duration) || 0)),
+      createdAt: Date.now(),
+    };
+    const updatedNote = await withNotesLock(async () => {
+      const notes = await readNotes();
+      const note = notes.find((item) => item.id === noteId);
+      if (!note) return null;
+      note.recordings = sanitizeRecordings([...(note.recordings || []), recording]);
+      note.updatedAt = Date.now();
+      await writeNotes(notes);
+      return note;
+    });
+    if (!updatedNote) {
+      await fsp.rm(path.join(dir, file), { force: true }).catch(() => {});
+      return null;
+    }
+    return recording;
+  });
+
+  ipcMain.handle('recordings:read', async (_event, file) => {
+    if (!isSafeRecordingName(file)) throw new Error('Arquivo de gravação inválido.');
+    return fsp.readFile(path.join(recordingsDir(), file));
+  });
+
+  ipcMain.handle('recordings:remove', async (_event, payload = {}) => {
+    const noteId = typeof payload.noteId === 'string' ? payload.noteId : '';
+    const file = typeof payload.file === 'string' ? payload.file : '';
+    if (!isSafeRecordingName(file)) return false;
+    await withNotesLock(async () => {
+      const notes = await readNotes();
+      const note = notes.find((item) => item.id === noteId);
+      if (!note) return;
+      const next = (note.recordings || []).filter((recording) => recording.file !== file);
+      if (next.length === (note.recordings || []).length) return;
+      note.recordings = next;
+      note.updatedAt = Date.now();
+      await writeNotes(notes);
+    });
+    await fsp.rm(path.join(recordingsDir(), file), { force: true }).catch(() => {});
+    return true;
+  });
 
   ipcMain.handle('spell:review', (_event, text) => reviewText(text));
   ipcMain.handle('spell:add-word', (_event, raw) => addPersonalWord(raw));

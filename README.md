@@ -13,9 +13,11 @@ Repositório oficial: **https://github.com/ronney13/vidro-notes**
 
 - **Liquid glass**: camadas translúcidas, reflexos que seguem o cursor, aurora animada e tipografia calma.
 - **Ditado por voz**: fale e o texto aparece no editor em tempo real, com onda de áudio reagindo ao microfone.
+- **Gravador integrado**: o áudio do ditado é salvo e anexado à nota, com player para ouvir e excluir.
 - **100% offline**: o reconhecimento usa o modelo Vosk local; nenhum áudio sai do computador.
 - **Notas locais**: salvamento automático, busca instantânea, importação e exportação `.txt`/`.md`.
 - **Corretor ortográfico em português**: revisão offline do texto (inclusive o ditado) com sugestões em um clique e dicionário pessoal.
+- **Assistente de IA**: resumir, corrigir, continuar, traduzir, gerar título e perguntar sobre a nota, com provedor local (Ollama/LM Studio) ou online (API compatível com OpenAI).
 - **Dois temas**: escuro e claro (ou siga o sistema), com tamanho de texto ajustável.
 - **Janela própria**: barra de título customizada, arrastar, minimizar, maximizar e fechar.
 
@@ -25,12 +27,12 @@ Os arquivos finais ficam na pasta `dist/`:
 
 | Sistema | Arquivo | Formato |
 | --- | --- | --- |
-| Windows 11 | `Vidro-Notes-1.1.0-x64-Setup.exe` | Instalador NSIS (com atualização) |
-| Windows 11 | `Vidro-Notes-1.1.0-x64.msi` | Pacote MSI |
-| Qualquer Linux | `Vidro-Notes-1.1.0.AppImage` | AppImage portátil (com atualização) |
-| Ubuntu / Linux Mint / Debian | `vidro-notes_1.1.0_amd64.deb` | pacote `.deb` |
-| Fedora / openSUSE | `vidro-notes-1.1.0.x86_64.rpm` | pacote `.rpm` |
-| Arch / Manjaro | `vidro-notes-1.1.0.pacman` | pacote `.pacman` |
+| Windows 11 | `Vidro-Notes-1.2.0-x64-Setup.exe` | Instalador NSIS (com atualização) |
+| Windows 11 | `Vidro-Notes-1.2.0-x64.msi` | Pacote MSI |
+| Qualquer Linux | `Vidro-Notes-1.2.0.AppImage` | AppImage portátil (com atualização) |
+| Ubuntu / Linux Mint / Debian | `vidro-notes_1.2.0_amd64.deb` | pacote `.deb` |
+| Fedora / openSUSE | `vidro-notes-1.2.0.x86_64.rpm` | pacote `.rpm` |
+| Arch / Manjaro | `vidro-notes-1.2.0.pacman` | pacote `.pacman` |
 
 As versões publicadas também ficam em
 [GitHub Releases](https://github.com/ronney13/vidro-notes/releases).
@@ -69,6 +71,10 @@ pacote equivalente da sua distro. No Windows, os sublinhados nativos usam o corr
 Clique no microfone no canto do editor (ou use **Ctrl + Shift + V**) e comece a falar.
 Na primeira vez, o modelo leva alguns segundos para carregar; depois ele fica em memória.
 
+Enquanto você dita, o app também **grava o áudio**. Ao parar, a gravação é anexada à nota
+com um player para ouvir ou excluir. Os arquivos ficam em `recordings/` na pasta de dados do
+app e podem ser desativados em **Ajustes → Voz → Guardar o áudio do ditado**.
+
 | Você diz | O que acontece |
 | --- | --- |
 | `nova linha` | quebra a linha |
@@ -93,6 +99,23 @@ sem diferenciar maiúsculas de minúsculas.
 
 O modelo não adiciona pontuação sozinho; use os comandos de voz ou o campo de correções.
 O texto final continua editável normalmente.
+
+## Assistente de IA
+
+O botão ✦ no editor abre o assistente. Ele usa a nota aberta como contexto para **resumir**,
+**corrigir e melhorar**, **continuar** o texto, **traduzir**, sugerir um **título** e responder
+perguntas. A resposta pode ser copiada, inserida no cursor ou usada para substituir a nota
+(com `Ctrl + Z` para desfazer).
+
+Configure em **Ajustes → Inteligência artificial**:
+
+- **Local (Ollama / LM Studio)** — o modelo roda no seu PC. Exemplo com Ollama:
+  `ollama pull qwen2.5:1.5b` e endpoint `http://127.0.0.1:11434/v1`.
+- **Online** — qualquer API compatível com OpenAI (OpenAI, Groq, Together, OpenRouter…),
+  com endpoint, chave e modelo.
+
+Nada é enviado sem você pedir uma ação. No modo online, o texto da nota vai para o provedor
+configurado; no modo local, ele não sai do computador.
 
 ## Atualizações
 
@@ -176,8 +199,9 @@ primeira execução.
 
 ## Privacidade
 
-O aplicativo não faz chamadas de rede em tempo de execução: notas e áudio ficam na sua
-máquina. As únicas conexões acontecem durante o build (download de dependências).
+Notas, áudio e o modelo de voz ficam na sua máquina. O app só acessa a rede se você pedir:
+para verificar/baixar atualizações (GitHub) ou para usar a IA online (o texto da nota é
+enviado ao provedor que você configurar). No modo de IA local, nada sai do computador.
 
 ## Licença
 

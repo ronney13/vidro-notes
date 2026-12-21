@@ -51,6 +51,10 @@ export class VoiceDictation {
     this.source = null;
     this.processor = null;
     this.analyser = null;
+    this.recorder = null;
+    this.recordingChunks = null;
+    this.recordStartedAt = 0;
+    this.shouldRecord = true;
     this.raf = null;
     this.running = false;
     this.generation = 0;
@@ -100,10 +104,11 @@ export class VoiceDictation {
     }
   }
 
-  async start() {
+  async start(options = {}) {
     if (this.running) return;
     clearTimeout(this.idleTimer);
     this.idleTimer = null;
+    this.shouldRecord = options.record !== false;
     this.running = true;
     const generation = (this.generation += 1);
 
@@ -128,6 +133,7 @@ export class VoiceDictation {
         return;
       }
       this.stream = stream;
+      if (this.shouldRecord) this.startRecording(stream);
 
       // Some Linux audio stacks refuse a 16 kHz context; the chunks are
       // resampled in resampleTo16k() when the context runs at another rate.
@@ -192,6 +198,58 @@ export class VoiceDictation {
     }
   }
 
+  startRecording(stream) {
+    if (typeof MediaRecorder === 'undefined') return;
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+    const mimeType = candidates.find((type) => (
+      typeof MediaRecorder.isTypeSupported !== 'function' || MediaRecorder.isTypeSupported(type)
+    ));
+    try {
+      const chunks = [];
+      this.recordingChunks = chunks;
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size) chunks.push(event.data);
+      };
+      recorder.start(1000);
+      this.recorder = recorder;
+      this.recordStartedAt = Date.now();
+    } catch (error) {
+      console.warn('[voice] recording unavailable', error);
+      this.recorder = null;
+      this.recordingChunks = null;
+    }
+  }
+
+  async finishRecording() {
+    const recorder = this.recorder;
+    const chunks = this.recordingChunks || [];
+    this.recorder = null;
+    this.recordingChunks = null;
+    if (!recorder) return null;
+
+    if (recorder.state !== 'inactive') {
+      await new Promise((resolve) => {
+        recorder.addEventListener('stop', () => resolve(), { once: true });
+        try {
+          recorder.stop();
+        } catch {
+          resolve();
+        }
+      });
+    }
+
+    if (!chunks.length) return null;
+    const mime = recorder.mimeType || 'audio/webm';
+    const blob = new Blob(chunks, { type: mime });
+    if (!blob.size) return null;
+    return {
+      data: new Uint8Array(await blob.arrayBuffer()),
+      mime,
+      duration: Math.max(0, (Date.now() - (this.recordStartedAt || Date.now())) / 1000),
+    };
+  }
+
   startMeter() {
     const analyser = this.analyser;
     if (!analyser) return;
@@ -235,6 +293,9 @@ export class VoiceDictation {
     this.source = null;
     this.analyser = null;
 
+    // Finish the audio file while the microphone stream is still alive.
+    const recording = await this.finishRecording();
+
     if (this.stream) {
       this.stream.getTracks().forEach((track) => track.stop());
       this.stream = null;
@@ -257,6 +318,7 @@ export class VoiceDictation {
     }
     this.emit('state', { state: 'idle' });
     this.scheduleModelRelease();
+    return recording;
   }
 
   // The WASM model can use hundreds of MB. After a while without dictation,

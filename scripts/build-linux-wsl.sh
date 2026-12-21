@@ -49,6 +49,11 @@ done
 
 echo "==> Copying artifacts back to ${SRC_DIR}/dist"
 mkdir -p "${SRC_DIR}/dist"
-cp -f dist/*.AppImage dist/*.deb dist/*.rpm dist/*.pacman dist/*.pkg.tar.zst dist/latest-linux.yml "${SRC_DIR}/dist/" 2>/dev/null || true
+cp -f dist/*.deb dist/*.rpm dist/*.pacman dist/*.pkg.tar.zst dist/latest-linux.yml "${SRC_DIR}/dist/" 2>/dev/null || true
+# The updater metadata uses the GitHub-safe name: "Vidro Notes" -> "Vidro-Notes".
+APPIMAGE="$(ls dist/*.AppImage 2>/dev/null | head -1)"
+if [ -n "${APPIMAGE}" ]; then
+  cp -f "${APPIMAGE}" "${SRC_DIR}/dist/$(basename "${APPIMAGE}" | tr ' ' '-')"
+fi
 ls -lh "${SRC_DIR}/dist" | grep -Ei 'appimage|\.deb|\.rpm|\.pacman|pkg\.tar|latest-linux' || true
 exit "${STATUS}"

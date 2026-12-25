@@ -25,6 +25,9 @@ const els = {
   notesList: $('notesList'),
   notesEmpty: $('notesEmpty'),
   notesEmptyText: $('notesEmptyText'),
+  notesCount: $('notesCount'),
+  sortBtn: $('sortBtn'),
+  sortLabel: $('sortLabel'),
   importBtn: $('importBtn'),
   settingsBtn: $('settingsBtn'),
   versionChip: $('versionChip'),
@@ -34,6 +37,14 @@ const els = {
   editor: $('editor'),
   noteTitle: $('noteTitle'),
   noteBody: $('noteBody'),
+  pinBtn: $('pinBtn'),
+  ttsBtn: $('ttsBtn'),
+  tagList: $('tagList'),
+  tagInput: $('tagInput'),
+  exportMenu: $('exportMenu'),
+  exportText: $('exportText'),
+  exportPdf: $('exportPdf'),
+  focusBtn: $('focusBtn'),
   voiceBtn: $('voiceBtn'),
   spellBtn: $('spellBtn'),
   aiBtn: $('aiBtn'),
@@ -99,11 +110,25 @@ const els = {
   aiProviderSegmented: $('aiProviderSegmented'),
   aiLocalGroup: $('aiLocalGroup'),
   aiOnlineGroup: $('aiOnlineGroup'),
+  aiEmbeddedGroup: $('aiEmbeddedGroup'),
+  aiEmbeddedStatus: $('aiEmbeddedStatus'),
+  aiEmbeddedDownload: $('aiEmbeddedDownload'),
+  aiEmbeddedProgress: $('aiEmbeddedProgress'),
+  aiEmbeddedProgressBar: $('aiEmbeddedProgressBar'),
+  aiEmbeddedProgressValue: $('aiEmbeddedProgressValue'),
   aiLocalBase: $('aiLocalBase'),
   aiLocalModel: $('aiLocalModel'),
   aiApiBase: $('aiApiBase'),
   aiApiKey: $('aiApiKey'),
   aiApiModel: $('aiApiModel'),
+  backupSummary: $('backupSummary'),
+  backupCreate: $('backupCreate'),
+  backupList: $('backupList'),
+
+  quickModal: $('quickModal'),
+  quickBackdrop: $('quickBackdrop'),
+  quickInput: $('quickInput'),
+  quickList: $('quickList'),
 
   updateBtn: $('updateBtn'),
   updateModal: $('updateModal'),
@@ -251,15 +276,52 @@ function persistSettings(patch) {
 /* Notes list                                                          */
 /* ------------------------------------------------------------------ */
 
+const SORT_MODES = [
+  { value: 'recent', label: 'Recentes' },
+  { value: 'oldest', label: 'Antigas' },
+  { value: 'title', label: 'A–Z' },
+];
+
+function noteSearchText(note) {
+  return normalize(`${note.title} ${note.body} ${(note.tags || []).join(' ')}`);
+}
+
+function sortNotes(list) {
+  const mode = state.settings.sortMode || 'recent';
+  return list.slice().sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    if (mode === 'oldest') return (a.updatedAt || 0) - (b.updatedAt || 0);
+    if (mode === 'title') {
+      return (a.title.trim() || 'Sem título').localeCompare(b.title.trim() || 'Sem título', 'pt-BR');
+    }
+    return (b.updatedAt || 0) - (a.updatedAt || 0);
+  });
+}
+
+function applySortMode() {
+  const mode = state.settings.sortMode || 'recent';
+  const entry = SORT_MODES.find((item) => item.value === mode) || SORT_MODES[0];
+  els.sortLabel.textContent = entry.label;
+  els.sortBtn.title = `Ordenar: ${entry.label} (clique para mudar)`;
+}
+
 function noteItem(note) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = `note-item${note.id === state.currentId ? ' is-active' : ''}`;
   button.dataset.id = note.id;
 
+  const head = document.createElement('span');
+  head.className = 'note-item-head';
+  if (note.pinned) {
+    const pin = svgIcon('#i-pin');
+    pin.classList.add('note-item-pin');
+    head.append(pin);
+  }
   const title = document.createElement('span');
   title.className = 'note-item-title';
   title.textContent = note.title.trim() || 'Sem título';
+  head.append(title);
 
   const excerpt = document.createElement('span');
   excerpt.className = 'note-item-excerpt';
@@ -273,7 +335,28 @@ function noteItem(note) {
   date.textContent = relativeDate(note.updatedAt);
   meta.append(words, date);
 
-  button.append(title, excerpt, meta);
+  button.append(head);
+
+  const tags = note.tags || [];
+  if (tags.length) {
+    const tagRow = document.createElement('span');
+    tagRow.className = 'note-item-tags';
+    for (const tag of tags.slice(0, 2)) {
+      const chip = document.createElement('span');
+      chip.className = 'note-tag';
+      chip.textContent = tag;
+      tagRow.append(chip);
+    }
+    if (tags.length > 2) {
+      const more = document.createElement('span');
+      more.className = 'note-tag';
+      more.textContent = `+${tags.length - 2}`;
+      tagRow.append(more);
+    }
+    button.append(tagRow);
+  }
+
+  button.append(excerpt, meta);
   button.addEventListener('click', () => openNote(note.id));
   return button;
 }
@@ -281,12 +364,16 @@ function noteItem(note) {
 function renderNotes() {
   const query = normalize(state.search.trim());
   const filtered = query
-    ? state.notes.filter((note) => normalize(`${note.title} ${note.body}`).includes(query))
+    ? state.notes.filter((note) => noteSearchText(note).includes(query))
     : state.notes;
+  const ordered = sortNotes(filtered);
 
-  els.notesList.replaceChildren(...filtered.map(noteItem));
-  els.notesEmpty.hidden = filtered.length > 0;
+  els.notesList.replaceChildren(...ordered.map(noteItem));
+  els.notesEmpty.hidden = ordered.length > 0;
   els.notesEmptyText.textContent = query ? 'Nenhuma nota combina com a busca.' : 'Nenhuma nota ainda.';
+  els.notesCount.textContent = query
+    ? `${ordered.length} de ${state.notes.length}`
+    : plural(state.notes.length, 'nota', 'notas');
 }
 
 function updateNoteItem(note) {
@@ -339,11 +426,75 @@ function showEmptyState() {
   els.editor.hidden = true;
   els.editorEmpty.hidden = false;
   els.recordingsBar.hidden = true;
+  els.pinBtn.classList.remove('is-active');
+  els.pinBtn.setAttribute('aria-pressed', 'false');
+  els.tagList.replaceChildren();
   renderNotes();
+}
+
+function renderTags() {
+  const tags = currentNote()?.tags || [];
+  els.tagList.replaceChildren(...tags.map((tag) => {
+    const chip = document.createElement('span');
+    chip.className = 'tag-chip';
+    const label = document.createElement('span');
+    label.textContent = tag;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Remover etiqueta ${tag}`);
+    remove.addEventListener('click', () => updateTags(tags.filter((item) => item !== tag)));
+    chip.append(label, remove);
+    return chip;
+  }));
+}
+
+async function updateTags(tags) {
+  const note = currentNote();
+  if (!note) return;
+  note.tags = tags;
+  renderTags();
+  updateNoteItem(note);
+  try {
+    await window.vidro.notes.update(note.id, { tags });
+    renderNotes();
+  } catch {
+    toast('Não foi possível salvar as etiquetas.', 'error');
+  }
+}
+
+async function addTagFromInput() {
+  const note = currentNote();
+  if (!note) return;
+  const tag = els.tagInput.value.trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!tag) return;
+  els.tagInput.value = '';
+  if ((note.tags || []).includes(tag)) return;
+  await updateTags([...(note.tags || []), tag]);
+}
+
+async function togglePin() {
+  const note = currentNote();
+  if (!note) return;
+  note.pinned = !note.pinned;
+  els.pinBtn.classList.toggle('is-active', note.pinned);
+  els.pinBtn.setAttribute('aria-pressed', String(note.pinned));
+  try {
+    await window.vidro.notes.update(note.id, { pinned: note.pinned });
+    renderNotes();
+    toast(note.pinned ? 'Nota fixada.' : 'Nota desafixada.');
+  } catch {
+    note.pinned = !note.pinned;
+    els.pinBtn.classList.toggle('is-active', note.pinned);
+    els.pinBtn.setAttribute('aria-pressed', String(note.pinned));
+    toast('Não foi possível fixar a nota.', 'error');
+  }
 }
 
 async function openNote(id, options = {}) {
   if (id === state.currentId && !options.force) return;
+  stopSpeech();
+  toggleExportMenu(false);
   if (!audioPlayer.paused) audioPlayer.pause();
   playingRecording = null;
   await flushSave();
@@ -360,6 +511,9 @@ async function openNote(id, options = {}) {
   setSaveChip('saved');
   updateCounts();
   renderRecordings();
+  renderTags();
+  els.pinBtn.classList.toggle('is-active', Boolean(note.pinned));
+  els.pinBtn.setAttribute('aria-pressed', String(Boolean(note.pinned)));
   if (els.notesList.querySelector(`.note-item[data-id="${CSS.escape(id)}"]`)) setActiveNoteItem(id);
   else renderNotes();
   persistSettings({ lastNoteId: id });
@@ -816,6 +970,224 @@ audioPlayer.addEventListener('ended', () => {
 audioPlayer.addEventListener('play', () => renderRecordings());
 audioPlayer.addEventListener('pause', () => renderRecordings());
 
+/* Reading aloud ----------------------------------------------------- */
+
+const tts = { speaking: false, generation: 0 };
+
+function pickPtVoice() {
+  const voices = window.speechSynthesis?.getVoices() || [];
+  return voices.find((voice) => /^pt[-_]BR/i.test(voice.lang))
+    || voices.find((voice) => /^pt/i.test(voice.lang))
+    || null;
+}
+
+function setTtsState(speaking) {
+  tts.speaking = speaking;
+  els.ttsBtn.classList.toggle('is-active', speaking);
+  els.ttsBtn.setAttribute('aria-pressed', String(speaking));
+  els.ttsBtn.querySelector('use').setAttribute('href', speaking ? '#i-stop' : '#i-volume');
+  els.ttsBtn.title = speaking ? 'Parar leitura' : 'Ler a nota em voz alta';
+}
+
+function splitForSpeech(text) {
+  const parts = String(text).match(/[^.!?\n]+[.!?]*\s*|\n+/g) || [];
+  const chunks = [];
+  let current = '';
+  for (const part of parts) {
+    if ((current + part).length > 240 && current.trim()) {
+      chunks.push(current.trim());
+      current = part;
+    } else {
+      current += part;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+  return chunks.slice(0, 400);
+}
+
+function stopSpeech() {
+  if (!tts.speaking) return;
+  window.speechSynthesis?.cancel();
+  tts.generation += 1;
+  setTtsState(false);
+}
+
+function toggleSpeech() {
+  const synth = window.speechSynthesis;
+  if (!synth) {
+    toast('Leitura em voz alta indisponível.', 'error');
+    return;
+  }
+  if (tts.speaking) {
+    stopSpeech();
+    return;
+  }
+  const chunks = splitForSpeech(els.noteBody.value);
+  if (!chunks.length) {
+    toast('A nota está vazia.', 'error');
+    return;
+  }
+
+  const generation = (tts.generation += 1);
+  const voice = pickPtVoice();
+  setTtsState(true);
+
+  const speakNext = () => {
+    if (!tts.speaking || generation !== tts.generation) return;
+    const chunk = chunks.shift();
+    if (!chunk) {
+      setTtsState(false);
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(chunk);
+    if (voice) utterance.voice = voice;
+    utterance.lang = voice?.lang || 'pt-BR';
+    utterance.rate = 1;
+    utterance.onend = () => speakNext();
+    utterance.onerror = () => {
+      if (generation === tts.generation) setTtsState(false);
+    };
+    synth.speak(utterance);
+  };
+  synth.cancel();
+  speakNext();
+}
+
+/* Focus mode -------------------------------------------------------- */
+
+function toggleFocusMode(force) {
+  const next = typeof force === 'boolean' ? force : !document.body.classList.contains('focus-mode');
+  document.body.classList.toggle('focus-mode', next);
+  els.focusBtn.classList.toggle('is-active', next);
+  els.focusBtn.setAttribute('aria-pressed', String(next));
+}
+
+/* Quick switcher ---------------------------------------------------- */
+
+const quick = { items: [], index: 0 };
+
+function openQuickSwitcher() {
+  els.quickModal.hidden = false;
+  els.quickInput.value = '';
+  quick.items = sortNotes(state.notes);
+  quick.index = 0;
+  renderQuickList();
+  setTimeout(() => els.quickInput.focus(), 0);
+}
+
+function closeQuickSwitcher() {
+  els.quickModal.hidden = true;
+}
+
+function filterQuick() {
+  const query = normalize(els.quickInput.value.trim());
+  quick.items = sortNotes(state.notes.filter((note) => !query || noteSearchText(note).includes(query)));
+  quick.index = 0;
+  renderQuickList();
+}
+
+function renderQuickList() {
+  if (!quick.items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'quick-empty';
+    empty.textContent = 'Nenhuma nota encontrada.';
+    els.quickList.replaceChildren(empty);
+    return;
+  }
+  els.quickList.replaceChildren(...quick.items.map((note, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `quick-item${index === quick.index ? ' is-active' : ''}`;
+    const title = document.createElement('span');
+    title.className = 'quick-item-title';
+    title.textContent = note.title.trim() || 'Sem título';
+    const excerpt = document.createElement('span');
+    excerpt.className = 'quick-item-excerpt';
+    excerpt.textContent = note.body.replace(/\s+/g, ' ').trim().slice(0, 100) || 'Nota vazia';
+    button.append(title, excerpt);
+    button.addEventListener('click', () => {
+      closeQuickSwitcher();
+      openNote(note.id);
+    });
+    return button;
+  }));
+  els.quickList.querySelector('.quick-item.is-active')?.scrollIntoView({ block: 'nearest' });
+}
+
+/* Export menu ------------------------------------------------------- */
+
+function toggleExportMenu(force) {
+  const next = typeof force === 'boolean' ? force : els.exportMenu.hidden;
+  els.exportMenu.hidden = !next;
+  els.exportBtn.setAttribute('aria-expanded', String(next));
+}
+
+async function exportPdf() {
+  const note = currentNote();
+  if (!note) return;
+  await flushSave();
+  const result = await window.vidro.notes.exportPdf(note.id);
+  if (result.ok) toast('PDF exportado.');
+  else if (!result.canceled) toast(result.error || 'Não foi possível exportar o PDF.', 'error');
+}
+
+/* Backups ----------------------------------------------------------- */
+
+function backupDate(timestamp) {
+  return new Date(timestamp).toLocaleString('pt-BR', {
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+}
+
+async function loadBackups() {
+  try {
+    const items = await window.vidro.backups.list();
+    els.backupSummary.textContent = items.length
+      ? `Último: ${backupDate(items[0].createdAt)} · ${plural(items.length, 'cópia', 'cópias')}`
+      : 'Nenhum backup ainda.';
+    if (!items.length) {
+      const empty = document.createElement('span');
+      empty.className = 'backup-empty';
+      empty.textContent = 'Os backups aparecem aqui.';
+      els.backupList.replaceChildren(empty);
+      return;
+    }
+    els.backupList.replaceChildren(...items.slice(0, 5).map((backup) => {
+      const row = document.createElement('div');
+      row.className = 'backup-item';
+      const date = document.createElement('span');
+      date.className = 'backup-item-date';
+      date.textContent = backupDate(backup.createdAt);
+      const restore = document.createElement('button');
+      restore.type = 'button';
+      restore.className = 'ghost-btn';
+      restore.textContent = 'Restaurar';
+      restore.addEventListener('click', () => requestRestoreBackup(backup));
+      row.append(date, restore);
+      return row;
+    }));
+  } catch {
+    els.backupSummary.textContent = 'Não consegui ler os backups.';
+  }
+}
+
+function requestRestoreBackup(backup) {
+  askConfirm({
+    title: 'Restaurar backup?',
+    message: `As notas atuais serão substituídas pela cópia de ${backupDate(backup.createdAt)}. Um backup do estado atual é criado antes.`,
+    okLabel: 'Restaurar',
+    action: async () => {
+      const result = await window.vidro.backups.restore(backup.name);
+      if (!result.ok) {
+        toast(result.error || 'Não foi possível restaurar.', 'error');
+        return;
+      }
+      toast('Backup restaurado. Recarregando…');
+      setTimeout(() => window.location.reload(), 600);
+    },
+  });
+}
+
 /* Waveform canvas -------------------------------------------------- */
 
 function startWave(loading) {
@@ -929,6 +1301,7 @@ function openSettings() {
     .join('\n');
   els.saveAudioToggle.checked = state.settings.saveAudio !== false;
   syncAiSettings();
+  loadBackups();
   els.settingsModal.hidden = false;
 }
 
@@ -1114,7 +1487,9 @@ const AI_ACTION_LABELS = {
 };
 
 function aiProviderLabel() {
-  const local = state.settings.aiProvider !== 'online';
+  const provider = state.settings.aiProvider || 'local';
+  if (provider === 'embedded') return 'Embutida · Qwen 0.5B';
+  const local = provider !== 'online';
   const model = local ? state.settings.aiLocalModel : state.settings.aiApiModel;
   const short = model ? String(model).split('/').pop() : '';
   return `${local ? 'Local' : 'Online'}${short ? ` · ${short}` : ''}`;
@@ -1256,18 +1631,36 @@ async function copyAiAnswer() {
   }
 }
 
-function syncAiSettings() {
-  const local = state.settings.aiProvider !== 'online';
-  for (const button of els.aiProviderSegmented.querySelectorAll('button')) {
-    button.classList.toggle('is-active', button.dataset.aiProvider === (local ? 'local' : 'online'));
+async function refreshEmbeddedAiStatus() {
+  try {
+    const status = await window.vidro.ai.modelStatus();
+    const size = status.bytes ? ` (${(status.bytes / (1024 * 1024)).toFixed(0)} MB)` : '';
+    els.aiEmbeddedStatus.textContent = status.downloaded
+      ? `Modelo pronto${size}. Roda no seu computador.`
+      : 'Modelo leve (~400 MB), baixado só quando você pedir.';
+    els.aiEmbeddedDownload.textContent = status.downloaded ? 'Modelo baixado' : 'Baixar modelo';
+    els.aiEmbeddedDownload.disabled = Boolean(status.downloaded);
+    return status;
+  } catch {
+    els.aiEmbeddedStatus.textContent = 'Não foi possível verificar o modelo embutido.';
+    return null;
   }
-  els.aiLocalGroup.hidden = !local;
-  els.aiOnlineGroup.hidden = local;
+}
+
+function syncAiSettings() {
+  const provider = state.settings.aiProvider || 'local';
+  for (const button of els.aiProviderSegmented.querySelectorAll('button')) {
+    button.classList.toggle('is-active', button.dataset.aiProvider === provider);
+  }
+  els.aiEmbeddedGroup.hidden = provider !== 'embedded';
+  els.aiLocalGroup.hidden = provider !== 'local';
+  els.aiOnlineGroup.hidden = provider !== 'online';
   els.aiLocalBase.value = state.settings.aiLocalBase || '';
   els.aiLocalModel.value = state.settings.aiLocalModel || '';
   els.aiApiBase.value = state.settings.aiApiBase || '';
   els.aiApiKey.value = state.settings.aiApiKey || '';
   els.aiApiModel.value = state.settings.aiApiModel || '';
+  if (provider === 'embedded') refreshEmbeddedAiStatus();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1475,10 +1868,42 @@ function bindEditor() {
 
   els.voiceBtn.addEventListener('click', toggleVoice);
   els.voiceStop.addEventListener('click', stopVoice);
-  els.exportBtn.addEventListener('click', exportCurrent);
   els.deleteBtn.addEventListener('click', requestDelete);
   els.fontDown.addEventListener('click', () => setFontSize(state.settings.fontSize - 1));
   els.fontUp.addEventListener('click', () => setFontSize(state.settings.fontSize + 1));
+  els.pinBtn.addEventListener('click', togglePin);
+  els.ttsBtn.addEventListener('click', toggleSpeech);
+
+  els.tagInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ',') {
+      event.preventDefault();
+      addTagFromInput();
+    } else if (event.key === 'Backspace' && !els.tagInput.value) {
+      const tags = currentNote()?.tags || [];
+      if (tags.length) updateTags(tags.slice(0, -1));
+    }
+  });
+  els.tagInput.addEventListener('blur', () => {
+    if (els.tagInput.value.trim()) addTagFromInput();
+  });
+
+  els.exportBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleExportMenu();
+  });
+  els.exportText.addEventListener('click', () => {
+    toggleExportMenu(false);
+    exportCurrent();
+  });
+  els.exportPdf.addEventListener('click', () => {
+    toggleExportMenu(false);
+    exportPdf();
+  });
+  document.addEventListener('click', (event) => {
+    if (els.exportMenu.hidden) return;
+    if (event.target.closest('#exportMenu') || event.target.closest('#exportBtn')) return;
+    toggleExportMenu(false);
+  });
 }
 
 function bindSidebar() {
@@ -1501,6 +1926,38 @@ function bindSidebar() {
     els.searchClear.hidden = true;
     renderNotes();
     els.searchInput.focus();
+  });
+
+  els.sortBtn.addEventListener('click', () => {
+    const index = SORT_MODES.findIndex((item) => item.value === (state.settings.sortMode || 'recent'));
+    const next = SORT_MODES[(index + 1) % SORT_MODES.length];
+    persistSettings({ sortMode: next.value });
+    applySortMode();
+    renderNotes();
+  });
+
+  els.quickBackdrop.addEventListener('click', closeQuickSwitcher);
+  els.quickInput.addEventListener('input', filterQuick);
+  els.quickInput.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      quick.index = Math.min(quick.items.length - 1, quick.index + 1);
+      renderQuickList();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      quick.index = Math.max(0, quick.index - 1);
+      renderQuickList();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const note = quick.items[quick.index];
+      if (note) {
+        closeQuickSwitcher();
+        openNote(note.id);
+      }
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeQuickSwitcher();
+    }
   });
 }
 
@@ -1541,6 +1998,35 @@ function bindSettings() {
     syncAiSettings();
   });
 
+  els.aiEmbeddedDownload.addEventListener('click', async () => {
+    els.aiEmbeddedDownload.disabled = true;
+    els.aiEmbeddedProgress.hidden = false;
+    els.aiEmbeddedProgressBar.style.width = '0%';
+    els.aiEmbeddedProgressValue.textContent = '0%';
+    els.aiEmbeddedStatus.textContent = 'Baixando modelo de IA…';
+    try {
+      const result = await window.vidro.ai.downloadModel();
+      if (result?.ok) toast('Modelo de IA pronto.');
+      else if (result?.canceled) toast('Download cancelado.');
+      await refreshEmbeddedAiStatus();
+    } catch (error) {
+      els.aiEmbeddedStatus.textContent = `Erro ao baixar: ${error?.message || 'tente novamente.'}`;
+      els.aiEmbeddedDownload.disabled = false;
+    } finally {
+      els.aiEmbeddedProgress.hidden = true;
+    }
+  });
+
+  window.vidro.ai.onDownloadProgress((progress) => {
+    if (!progress) return;
+    els.aiEmbeddedProgress.hidden = false;
+    const pct = progress.total ? Math.max(0, Math.min(100, progress.percent || 0)) : 0;
+    els.aiEmbeddedProgressBar.style.width = `${pct}%`;
+    els.aiEmbeddedProgressValue.textContent = progress.total
+      ? `${pct.toFixed(0)}%`
+      : `${(progress.received / (1024 * 1024)).toFixed(0)} MB`;
+  });
+
   const commitAiInputs = () => persistSettings({
     aiLocalBase: els.aiLocalBase.value.trim(),
     aiLocalModel: els.aiLocalModel.value.trim(),
@@ -1556,6 +2042,16 @@ function bindSettings() {
   els.openDataBtn.addEventListener('click', async () => {
     const result = await window.vidro.openDataFolder();
     if (!result.ok) toast('Não foi possível abrir a pasta.', 'error');
+  });
+
+  els.backupCreate.addEventListener('click', async () => {
+    const result = await window.vidro.backups.create();
+    if (result.ok) {
+      toast('Backup criado.');
+      loadBackups();
+    } else {
+      toast('Não foi possível criar o backup.', 'error');
+    }
   });
 
   systemLight.addEventListener('change', () => {
@@ -1626,7 +2122,8 @@ function bindShortcuts() {
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     const modalOpen = !els.settingsModal.hidden || !els.confirmModal.hidden
-      || !els.spellModal.hidden || !els.updateModal.hidden || !els.aiModal.hidden;
+      || !els.spellModal.hidden || !els.updateModal.hidden || !els.aiModal.hidden
+      || !els.quickModal.hidden;
 
     if (mod && !event.shiftKey && key === 'n') {
       event.preventDefault();
@@ -1634,6 +2131,15 @@ function bindShortcuts() {
     } else if (mod && event.shiftKey && key === 'v') {
       event.preventDefault();
       if (!modalOpen) toggleVoice();
+    } else if (mod && !event.shiftKey && key === 'p') {
+      event.preventDefault();
+      if (!modalOpen) openQuickSwitcher();
+    } else if (mod && event.shiftKey && key === 'f') {
+      event.preventDefault();
+      if (!modalOpen) toggleFocusMode();
+    } else if (event.key === 'F11') {
+      event.preventDefault();
+      window.vidro.window.toggleFullscreen();
     } else if (mod && key === 'f') {
       event.preventDefault();
       if (!modalOpen) {
@@ -1649,6 +2155,7 @@ function bindShortcuts() {
       if (!els.confirmModal.hidden) closeConfirm();
       else if (!els.spellModal.hidden) closeSpellModal();
       else if (!els.aiModal.hidden) closeAiModal();
+      else if (!els.quickModal.hidden) closeQuickSwitcher();
       else if (!els.updateModal.hidden) closeUpdateModal();
       else if (!els.settingsModal.hidden) closeSettings();
       else if (state.voice.active) stopVoice();
@@ -1692,6 +2199,7 @@ async function loadData() {
 
   applyTheme();
   applyFontSize(state.settings.fontSize);
+  applySortMode();
   renderNotes();
 
   const last = state.notes.find((note) => note.id === state.settings.lastNoteId);

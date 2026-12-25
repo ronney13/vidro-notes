@@ -30,7 +30,8 @@ tar -cf - --exclude node_modules --exclude dist --exclude .git . | tar -xf - -C 
 
 cd "${BUILD_DIR}"
 echo "==> Installing dependencies"
-npm install --no-audit --no-fund
+npm install --ignore-scripts --no-audit --no-fund
+node scripts/fix-stdout-update.mjs
 
 echo "==> Building Linux targets"
 mkdir -p dist

@@ -8,6 +8,7 @@ import {
 } from './dictation.mjs';
 import { replaceWord } from './spell.mjs';
 import { buildMessages, TRANSLATE_LANGUAGES } from './ai.mjs';
+import { buildDictationGrammar } from './vocabulary.mjs';
 
 const $ = (id) => document.getElementById(id);
 
@@ -25,6 +26,9 @@ const els = {
   notesList: $('notesList'),
   notesEmpty: $('notesEmpty'),
   notesEmptyText: $('notesEmptyText'),
+  notesCount: $('notesCount'),
+  sortBtn: $('sortBtn'),
+  sortLabel: $('sortLabel'),
   importBtn: $('importBtn'),
   settingsBtn: $('settingsBtn'),
   versionChip: $('versionChip'),
@@ -34,6 +38,14 @@ const els = {
   editor: $('editor'),
   noteTitle: $('noteTitle'),
   noteBody: $('noteBody'),
+  pinBtn: $('pinBtn'),
+  ttsBtn: $('ttsBtn'),
+  tagList: $('tagList'),
+  tagInput: $('tagInput'),
+  exportMenu: $('exportMenu'),
+  exportText: $('exportText'),
+  exportPdf: $('exportPdf'),
+  focusBtn: $('focusBtn'),
   voiceBtn: $('voiceBtn'),
   spellBtn: $('spellBtn'),
   aiBtn: $('aiBtn'),
@@ -53,6 +65,9 @@ const els = {
   voiceStop: $('voiceStop'),
   recordingsBar: $('recordingsBar'),
   saveAudioToggle: $('saveAudioToggle'),
+  voiceModeSegmented: $('voiceModeSegmented'),
+  voiceModeSub: $('voiceModeSub'),
+  voiceModeChip: $('voiceModeChip'),
 
   settingsModal: $('settingsModal'),
   settingsBackdrop: $('settingsBackdrop'),
@@ -99,11 +114,25 @@ const els = {
   aiProviderSegmented: $('aiProviderSegmented'),
   aiLocalGroup: $('aiLocalGroup'),
   aiOnlineGroup: $('aiOnlineGroup'),
+  aiEmbeddedGroup: $('aiEmbeddedGroup'),
+  aiEmbeddedStatus: $('aiEmbeddedStatus'),
+  aiEmbeddedDownload: $('aiEmbeddedDownload'),
+  aiEmbeddedProgress: $('aiEmbeddedProgress'),
+  aiEmbeddedProgressBar: $('aiEmbeddedProgressBar'),
+  aiEmbeddedProgressValue: $('aiEmbeddedProgressValue'),
   aiLocalBase: $('aiLocalBase'),
   aiLocalModel: $('aiLocalModel'),
   aiApiBase: $('aiApiBase'),
   aiApiKey: $('aiApiKey'),
   aiApiModel: $('aiApiModel'),
+  backupSummary: $('backupSummary'),
+  backupCreate: $('backupCreate'),
+  backupList: $('backupList'),
+
+  quickModal: $('quickModal'),
+  quickBackdrop: $('quickBackdrop'),
+  quickInput: $('quickInput'),
+  quickList: $('quickList'),
 
   updateBtn: $('updateBtn'),
   updateModal: $('updateModal'),
@@ -123,13 +152,13 @@ const els = {
 const state = {
   notes: [],
   currentId: null,
-  settings: { theme: 'dark', fontSize: 16, lastNoteId: '', corrections: [], saveAudio: true },
+  settings: { theme: 'dark', fontSize: 16, lastNoteId: '', corrections: [], personalWords: [], voiceMode: 'local', saveAudio: true },
   search: '',
   saveTimer: null,
   saveDeadline: 0,
   revision: 0,
   confirmAction: null,
-  voice: { active: false, session: null, errorTimer: null },
+  voice: { active: false, session: null, errorTimer: null, lastPartialSave: 0 },
 };
 
 const wave = {
@@ -251,15 +280,52 @@ function persistSettings(patch) {
 /* Notes list                                                          */
 /* ------------------------------------------------------------------ */
 
+const SORT_MODES = [
+  { value: 'recent', label: 'Recentes' },
+  { value: 'oldest', label: 'Antigas' },
+  { value: 'title', label: 'A–Z' },
+];
+
+function noteSearchText(note) {
+  return normalize(`${note.title} ${note.body} ${(note.tags || []).join(' ')}`);
+}
+
+function sortNotes(list) {
+  const mode = state.settings.sortMode || 'recent';
+  return list.slice().sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    if (mode === 'oldest') return (a.updatedAt || 0) - (b.updatedAt || 0);
+    if (mode === 'title') {
+      return (a.title.trim() || 'Sem título').localeCompare(b.title.trim() || 'Sem título', 'pt-BR');
+    }
+    return (b.updatedAt || 0) - (a.updatedAt || 0);
+  });
+}
+
+function applySortMode() {
+  const mode = state.settings.sortMode || 'recent';
+  const entry = SORT_MODES.find((item) => item.value === mode) || SORT_MODES[0];
+  els.sortLabel.textContent = entry.label;
+  els.sortBtn.title = `Ordenar: ${entry.label} (clique para mudar)`;
+}
+
 function noteItem(note) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = `note-item${note.id === state.currentId ? ' is-active' : ''}`;
   button.dataset.id = note.id;
 
+  const head = document.createElement('span');
+  head.className = 'note-item-head';
+  if (note.pinned) {
+    const pin = svgIcon('#i-pin');
+    pin.classList.add('note-item-pin');
+    head.append(pin);
+  }
   const title = document.createElement('span');
   title.className = 'note-item-title';
   title.textContent = note.title.trim() || 'Sem título';
+  head.append(title);
 
   const excerpt = document.createElement('span');
   excerpt.className = 'note-item-excerpt';
@@ -273,7 +339,28 @@ function noteItem(note) {
   date.textContent = relativeDate(note.updatedAt);
   meta.append(words, date);
 
-  button.append(title, excerpt, meta);
+  button.append(head);
+
+  const tags = note.tags || [];
+  if (tags.length) {
+    const tagRow = document.createElement('span');
+    tagRow.className = 'note-item-tags';
+    for (const tag of tags.slice(0, 2)) {
+      const chip = document.createElement('span');
+      chip.className = 'note-tag';
+      chip.textContent = tag;
+      tagRow.append(chip);
+    }
+    if (tags.length > 2) {
+      const more = document.createElement('span');
+      more.className = 'note-tag';
+      more.textContent = `+${tags.length - 2}`;
+      tagRow.append(more);
+    }
+    button.append(tagRow);
+  }
+
+  button.append(excerpt, meta);
   button.addEventListener('click', () => openNote(note.id));
   return button;
 }
@@ -281,12 +368,16 @@ function noteItem(note) {
 function renderNotes() {
   const query = normalize(state.search.trim());
   const filtered = query
-    ? state.notes.filter((note) => normalize(`${note.title} ${note.body}`).includes(query))
+    ? state.notes.filter((note) => noteSearchText(note).includes(query))
     : state.notes;
+  const ordered = sortNotes(filtered);
 
-  els.notesList.replaceChildren(...filtered.map(noteItem));
-  els.notesEmpty.hidden = filtered.length > 0;
+  els.notesList.replaceChildren(...ordered.map(noteItem));
+  els.notesEmpty.hidden = ordered.length > 0;
   els.notesEmptyText.textContent = query ? 'Nenhuma nota combina com a busca.' : 'Nenhuma nota ainda.';
+  els.notesCount.textContent = query
+    ? `${ordered.length} de ${state.notes.length}`
+    : plural(state.notes.length, 'nota', 'notas');
 }
 
 function updateNoteItem(note) {
@@ -339,11 +430,75 @@ function showEmptyState() {
   els.editor.hidden = true;
   els.editorEmpty.hidden = false;
   els.recordingsBar.hidden = true;
+  els.pinBtn.classList.remove('is-active');
+  els.pinBtn.setAttribute('aria-pressed', 'false');
+  els.tagList.replaceChildren();
   renderNotes();
+}
+
+function renderTags() {
+  const tags = currentNote()?.tags || [];
+  els.tagList.replaceChildren(...tags.map((tag) => {
+    const chip = document.createElement('span');
+    chip.className = 'tag-chip';
+    const label = document.createElement('span');
+    label.textContent = tag;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Remover etiqueta ${tag}`);
+    remove.addEventListener('click', () => updateTags(tags.filter((item) => item !== tag)));
+    chip.append(label, remove);
+    return chip;
+  }));
+}
+
+async function updateTags(tags) {
+  const note = currentNote();
+  if (!note) return;
+  note.tags = tags;
+  renderTags();
+  updateNoteItem(note);
+  try {
+    await window.vidro.notes.update(note.id, { tags });
+    renderNotes();
+  } catch {
+    toast('Não foi possível salvar as etiquetas.', 'error');
+  }
+}
+
+async function addTagFromInput() {
+  const note = currentNote();
+  if (!note) return;
+  const tag = els.tagInput.value.trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!tag) return;
+  els.tagInput.value = '';
+  if ((note.tags || []).includes(tag)) return;
+  await updateTags([...(note.tags || []), tag]);
+}
+
+async function togglePin() {
+  const note = currentNote();
+  if (!note) return;
+  note.pinned = !note.pinned;
+  els.pinBtn.classList.toggle('is-active', note.pinned);
+  els.pinBtn.setAttribute('aria-pressed', String(note.pinned));
+  try {
+    await window.vidro.notes.update(note.id, { pinned: note.pinned });
+    renderNotes();
+    toast(note.pinned ? 'Nota fixada.' : 'Nota desafixada.');
+  } catch {
+    note.pinned = !note.pinned;
+    els.pinBtn.classList.toggle('is-active', note.pinned);
+    els.pinBtn.setAttribute('aria-pressed', String(note.pinned));
+    toast('Não foi possível fixar a nota.', 'error');
+  }
 }
 
 async function openNote(id, options = {}) {
   if (id === state.currentId && !options.force) return;
+  stopSpeech();
+  toggleExportMenu(false);
   if (!audioPlayer.paused) audioPlayer.pause();
   playingRecording = null;
   await flushSave();
@@ -360,6 +515,9 @@ async function openNote(id, options = {}) {
   setSaveChip('saved');
   updateCounts();
   renderRecordings();
+  renderTags();
+  els.pinBtn.classList.toggle('is-active', Boolean(note.pinned));
+  els.pinBtn.setAttribute('aria-pressed', String(Boolean(note.pinned)));
   if (els.notesList.querySelector(`.note-item[data-id="${CSS.escape(id)}"]`)) setActiveNoteItem(id);
   else renderNotes();
   persistSettings({ lastNoteId: id });
@@ -481,7 +639,20 @@ async function importNotes() {
 /* Voice dictation                                                     */
 /* ------------------------------------------------------------------ */
 
-function renderVoiceText() {
+let voiceRenderQueued = false;
+
+function renderVoiceText(immediate = false) {
+  // Vosk partials arrive many times per second; coalesce editor writes to
+  // one per animation frame so long notes never make typing lag behind speech.
+  if (!immediate) {
+    if (voiceRenderQueued) return;
+    voiceRenderQueued = true;
+    requestAnimationFrame(() => {
+      voiceRenderQueued = false;
+      renderVoiceText(true);
+    });
+    return;
+  }
   const session = state.voice.session;
   if (!session || session.noteId !== state.currentId) return;
   const ta = els.noteBody;
@@ -495,14 +666,20 @@ function renderVoiceText() {
   const end = Math.min(start + session.insertLength, ta.value.length);
   ta.setRangeText(inserted, start, end, 'end');
   session.insertLength = inserted.length;
+  els.voicePartial.textContent = partial || 'Fale algo.';
 
   const note = currentNote();
   if (note) {
     note.body = ta.value;
     note.updatedAt = Date.now();
-    scheduleMetrics(note);
+    // Sidebar word counts are O(note size): refresh them only on final text.
+    if (!partial) scheduleMetrics(note);
   }
-  scheduleSave();
+  const now = Date.now();
+  if (!partial || now - (state.voice.lastPartialSave || 0) >= 900) {
+    state.voice.lastPartialSave = now;
+    scheduleSave();
+  }
 }
 
 function appendFinal(raw) {
@@ -527,7 +704,7 @@ function appendFinal(raw) {
     && !/^\n/.test(piece);
   session.committed += (needsSpace ? ' ' : '') + piece;
   session.partial = '';
-  renderVoiceText();
+  renderVoiceText(true);
 }
 
 function reanchorVoice() {
@@ -542,42 +719,50 @@ function reanchorVoice() {
   session.partial = '';
 }
 
-// The Vosk bundle (~5.8 MB of JS/WASM) is only imported when voice is used,
-// keeping the notepad's startup light.
-let voice = null;
-let voiceLoading = null;
+// Voice engines are imported on demand: the Vosk bundle (~5.8 MB of JS/WASM)
+// only when local dictation is used, keeping the notepad's startup light.
+// The online engine (Web Speech API) is a tiny module with the same callbacks.
+const voiceEngines = { local: null, online: null };
+const voiceLoadings = { local: null, online: null };
+let activeVoice = null;
 
-function ensureVoice() {
-  if (voice) return Promise.resolve(voice);
-  if (!voiceLoading) {
-    voiceLoading = import('./voice.js')
-      .then(({ VoiceDictation }) => {
-        voice = new VoiceDictation({
-          state: (payload) => onVoiceState(payload?.state),
-          partial: (text) => {
-            if (!state.voice.active || !state.voice.session) return;
-            state.voice.session.partial = text;
-            renderVoiceText();
-            els.voicePartial.textContent = text.trim() || 'Fale algo…';
-          },
-          final: (text) => {
-            if (!state.voice.active) return;
-            appendFinal(text);
-            els.voicePartial.textContent = state.voice.session?.partial?.trim() || 'Fale algo…';
-          },
-          level: ({ samples }) => {
-            wave.samples = samples;
-          },
-          error: (message) => onVoiceError(message),
-        });
-        return voice;
+function voiceCallbacks() {
+  return {
+    state: (payload) => onVoiceState(payload?.state),
+    partial: (text) => {
+      if (!state.voice.active || !state.voice.session) return;
+      state.voice.session.partial = applyCorrections(text, state.settings.corrections);
+      renderVoiceText();
+    },
+    final: (text) => {
+      if (!state.voice.active) return;
+      appendFinal(text);
+    },
+    level: ({ samples }) => {
+      wave.samples = samples;
+    },
+    error: (message) => onVoiceError(message),
+  };
+}
+
+function ensureVoice(mode) {
+  const kind = mode === 'online' || (!mode && state.settings.voiceMode === 'online') ? 'online' : 'local';
+  if (voiceEngines[kind]) return Promise.resolve(voiceEngines[kind]);
+  if (!voiceLoadings[kind]) {
+    const spec = kind === 'online'
+      ? import('./voice-online.js').then((m) => new m.OnlineDictation(voiceCallbacks()))
+      : import('./voice.js').then((m) => new m.VoiceDictation(voiceCallbacks()));
+    voiceLoadings[kind] = spec
+      .then((engine) => {
+        voiceEngines[kind] = engine;
+        return engine;
       })
       .catch((error) => {
-        voiceLoading = null;
+        voiceLoadings[kind] = null;
         throw error;
       });
   }
-  return voiceLoading;
+  return voiceLoadings[kind];
 }
 
 function onVoiceState(status) {
@@ -660,14 +845,36 @@ async function startVoice() {
   els.voiceDock.hidden = false;
   els.voiceDock.classList.remove('is-error');
   els.voiceDock.classList.add('is-loading');
+  const online = state.settings.voiceMode === 'online';
   els.voiceStatus.textContent = 'Preparando voz…';
-  els.voicePartial.textContent = 'Carregando o modelo de português…';
+  els.voicePartial.textContent = online
+    ? 'Conectando ao serviço de voz online…'
+    : 'Carregando o modelo de português…';
   startWave(true);
 
   try {
-    const engine = await ensureVoice();
+    const engine = await ensureVoice(online ? 'online' : 'local');
+    activeVoice = engine;
     if (!state.voice.active) return;
-    await engine.start({ record: state.settings.saveAudio !== false });
+    // The personal grammar only biases the local Vosk decoder; the online
+    // service already understands common Portuguese, and the "ouvido =
+    // escrito" corrections still apply to its results.
+    let grammar = null;
+    if (!online) {
+      try {
+        grammar = await buildDictationGrammar({
+          notes: state.notes,
+          personalWords: state.settings.personalWords || [],
+          corrections: state.settings.corrections || [],
+        });
+      } catch (error) {
+        console.warn('[voice] personal vocabulary unavailable', error);
+      }
+    }
+    await engine.start({
+      record: state.settings.saveAudio !== false,
+      grammar,
+    });
   } catch (error) {
     onVoiceError(error?.message || 'Não foi possível carregar o motor de voz.');
   }
@@ -689,7 +896,8 @@ async function stopVoice() {
   els.voiceStatus.textContent = 'Ouvindo…';
   stopWave();
   stopVoiceTimer();
-  const captured = voice ? await voice.stop() : null;
+  const captured = activeVoice ? await activeVoice.stop() : null;
+  activeVoice = null;
   if (captured) await saveVoiceRecording(captured);
 }
 
@@ -816,6 +1024,224 @@ audioPlayer.addEventListener('ended', () => {
 audioPlayer.addEventListener('play', () => renderRecordings());
 audioPlayer.addEventListener('pause', () => renderRecordings());
 
+/* Reading aloud ----------------------------------------------------- */
+
+const tts = { speaking: false, generation: 0 };
+
+function pickPtVoice() {
+  const voices = window.speechSynthesis?.getVoices() || [];
+  return voices.find((voice) => /^pt[-_]BR/i.test(voice.lang))
+    || voices.find((voice) => /^pt/i.test(voice.lang))
+    || null;
+}
+
+function setTtsState(speaking) {
+  tts.speaking = speaking;
+  els.ttsBtn.classList.toggle('is-active', speaking);
+  els.ttsBtn.setAttribute('aria-pressed', String(speaking));
+  els.ttsBtn.querySelector('use').setAttribute('href', speaking ? '#i-stop' : '#i-volume');
+  els.ttsBtn.title = speaking ? 'Parar leitura' : 'Ler a nota em voz alta';
+}
+
+function splitForSpeech(text) {
+  const parts = String(text).match(/[^.!?\n]+[.!?]*\s*|\n+/g) || [];
+  const chunks = [];
+  let current = '';
+  for (const part of parts) {
+    if ((current + part).length > 240 && current.trim()) {
+      chunks.push(current.trim());
+      current = part;
+    } else {
+      current += part;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+  return chunks.slice(0, 400);
+}
+
+function stopSpeech() {
+  if (!tts.speaking) return;
+  window.speechSynthesis?.cancel();
+  tts.generation += 1;
+  setTtsState(false);
+}
+
+function toggleSpeech() {
+  const synth = window.speechSynthesis;
+  if (!synth) {
+    toast('Leitura em voz alta indisponível.', 'error');
+    return;
+  }
+  if (tts.speaking) {
+    stopSpeech();
+    return;
+  }
+  const chunks = splitForSpeech(els.noteBody.value);
+  if (!chunks.length) {
+    toast('A nota está vazia.', 'error');
+    return;
+  }
+
+  const generation = (tts.generation += 1);
+  const voice = pickPtVoice();
+  setTtsState(true);
+
+  const speakNext = () => {
+    if (!tts.speaking || generation !== tts.generation) return;
+    const chunk = chunks.shift();
+    if (!chunk) {
+      setTtsState(false);
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(chunk);
+    if (voice) utterance.voice = voice;
+    utterance.lang = voice?.lang || 'pt-BR';
+    utterance.rate = 1;
+    utterance.onend = () => speakNext();
+    utterance.onerror = () => {
+      if (generation === tts.generation) setTtsState(false);
+    };
+    synth.speak(utterance);
+  };
+  synth.cancel();
+  speakNext();
+}
+
+/* Focus mode -------------------------------------------------------- */
+
+function toggleFocusMode(force) {
+  const next = typeof force === 'boolean' ? force : !document.body.classList.contains('focus-mode');
+  document.body.classList.toggle('focus-mode', next);
+  els.focusBtn.classList.toggle('is-active', next);
+  els.focusBtn.setAttribute('aria-pressed', String(next));
+}
+
+/* Quick switcher ---------------------------------------------------- */
+
+const quick = { items: [], index: 0 };
+
+function openQuickSwitcher() {
+  els.quickModal.hidden = false;
+  els.quickInput.value = '';
+  quick.items = sortNotes(state.notes);
+  quick.index = 0;
+  renderQuickList();
+  setTimeout(() => els.quickInput.focus(), 0);
+}
+
+function closeQuickSwitcher() {
+  els.quickModal.hidden = true;
+}
+
+function filterQuick() {
+  const query = normalize(els.quickInput.value.trim());
+  quick.items = sortNotes(state.notes.filter((note) => !query || noteSearchText(note).includes(query)));
+  quick.index = 0;
+  renderQuickList();
+}
+
+function renderQuickList() {
+  if (!quick.items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'quick-empty';
+    empty.textContent = 'Nenhuma nota encontrada.';
+    els.quickList.replaceChildren(empty);
+    return;
+  }
+  els.quickList.replaceChildren(...quick.items.map((note, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `quick-item${index === quick.index ? ' is-active' : ''}`;
+    const title = document.createElement('span');
+    title.className = 'quick-item-title';
+    title.textContent = note.title.trim() || 'Sem título';
+    const excerpt = document.createElement('span');
+    excerpt.className = 'quick-item-excerpt';
+    excerpt.textContent = note.body.replace(/\s+/g, ' ').trim().slice(0, 100) || 'Nota vazia';
+    button.append(title, excerpt);
+    button.addEventListener('click', () => {
+      closeQuickSwitcher();
+      openNote(note.id);
+    });
+    return button;
+  }));
+  els.quickList.querySelector('.quick-item.is-active')?.scrollIntoView({ block: 'nearest' });
+}
+
+/* Export menu ------------------------------------------------------- */
+
+function toggleExportMenu(force) {
+  const next = typeof force === 'boolean' ? force : els.exportMenu.hidden;
+  els.exportMenu.hidden = !next;
+  els.exportBtn.setAttribute('aria-expanded', String(next));
+}
+
+async function exportPdf() {
+  const note = currentNote();
+  if (!note) return;
+  await flushSave();
+  const result = await window.vidro.notes.exportPdf(note.id);
+  if (result.ok) toast('PDF exportado.');
+  else if (!result.canceled) toast(result.error || 'Não foi possível exportar o PDF.', 'error');
+}
+
+/* Backups ----------------------------------------------------------- */
+
+function backupDate(timestamp) {
+  return new Date(timestamp).toLocaleString('pt-BR', {
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+}
+
+async function loadBackups() {
+  try {
+    const items = await window.vidro.backups.list();
+    els.backupSummary.textContent = items.length
+      ? `Último: ${backupDate(items[0].createdAt)} · ${plural(items.length, 'cópia', 'cópias')}`
+      : 'Nenhum backup ainda.';
+    if (!items.length) {
+      const empty = document.createElement('span');
+      empty.className = 'backup-empty';
+      empty.textContent = 'Os backups aparecem aqui.';
+      els.backupList.replaceChildren(empty);
+      return;
+    }
+    els.backupList.replaceChildren(...items.slice(0, 5).map((backup) => {
+      const row = document.createElement('div');
+      row.className = 'backup-item';
+      const date = document.createElement('span');
+      date.className = 'backup-item-date';
+      date.textContent = backupDate(backup.createdAt);
+      const restore = document.createElement('button');
+      restore.type = 'button';
+      restore.className = 'ghost-btn';
+      restore.textContent = 'Restaurar';
+      restore.addEventListener('click', () => requestRestoreBackup(backup));
+      row.append(date, restore);
+      return row;
+    }));
+  } catch {
+    els.backupSummary.textContent = 'Não consegui ler os backups.';
+  }
+}
+
+function requestRestoreBackup(backup) {
+  askConfirm({
+    title: 'Restaurar backup?',
+    message: `As notas atuais serão substituídas pela cópia de ${backupDate(backup.createdAt)}. Um backup do estado atual é criado antes.`,
+    okLabel: 'Restaurar',
+    action: async () => {
+      const result = await window.vidro.backups.restore(backup.name);
+      if (!result.ok) {
+        toast(result.error || 'Não foi possível restaurar.', 'error');
+        return;
+      }
+      toast('Backup restaurado. Recarregando…');
+      setTimeout(() => window.location.reload(), 600);
+    },
+  });
+}
+
 /* Waveform canvas -------------------------------------------------- */
 
 function startWave(loading) {
@@ -928,7 +1354,9 @@ function openSettings() {
     .map((rule) => `${rule.from} = ${rule.to}`)
     .join('\n');
   els.saveAudioToggle.checked = state.settings.saveAudio !== false;
+  syncVoiceSettings();
   syncAiSettings();
+  loadBackups();
   els.settingsModal.hidden = false;
 }
 
@@ -1114,7 +1542,9 @@ const AI_ACTION_LABELS = {
 };
 
 function aiProviderLabel() {
-  const local = state.settings.aiProvider !== 'online';
+  const provider = state.settings.aiProvider || 'local';
+  if (provider === 'embedded') return 'Embutida · Qwen 0.5B';
+  const local = provider !== 'online';
   const model = local ? state.settings.aiLocalModel : state.settings.aiApiModel;
   const short = model ? String(model).split('/').pop() : '';
   return `${local ? 'Local' : 'Online'}${short ? ` · ${short}` : ''}`;
@@ -1256,18 +1686,47 @@ async function copyAiAnswer() {
   }
 }
 
-function syncAiSettings() {
-  const local = state.settings.aiProvider !== 'online';
-  for (const button of els.aiProviderSegmented.querySelectorAll('button')) {
-    button.classList.toggle('is-active', button.dataset.aiProvider === (local ? 'local' : 'online'));
+async function refreshEmbeddedAiStatus() {
+  try {
+    const status = await window.vidro.ai.modelStatus();
+    const size = status.bytes ? ` (${(status.bytes / (1024 * 1024)).toFixed(0)} MB)` : '';
+    els.aiEmbeddedStatus.textContent = status.downloaded
+      ? `Modelo pronto${size}. Roda no seu computador.`
+      : 'Modelo leve (~400 MB), baixado só quando você pedir.';
+    els.aiEmbeddedDownload.textContent = status.downloaded ? 'Modelo baixado' : 'Baixar modelo';
+    els.aiEmbeddedDownload.disabled = Boolean(status.downloaded);
+    return status;
+  } catch {
+    els.aiEmbeddedStatus.textContent = 'Não foi possível verificar o modelo embutido.';
+    return null;
   }
-  els.aiLocalGroup.hidden = !local;
-  els.aiOnlineGroup.hidden = local;
+}
+
+function syncVoiceSettings() {
+  const mode = state.settings.voiceMode === 'online' ? 'online' : 'local';
+  for (const button of els.voiceModeSegmented.querySelectorAll('button')) {
+    button.classList.toggle('is-active', button.dataset.voiceMode === mode);
+  }
+  els.voiceModeChip.textContent = mode === 'online' ? 'Online' : 'Local';
+  els.voiceModeSub.textContent = mode === 'online'
+    ? 'Reconhecimento na nuvem em português (Brasil): exige internet, costuma ser mais preciso e já pontua o texto. O áudio vai para o serviço de voz do sistema.'
+    : 'Reconhecimento local com o modelo em português (Brasil). Seu áudio não sai deste computador.';
+}
+
+function syncAiSettings() {
+  const provider = state.settings.aiProvider || 'local';
+  for (const button of els.aiProviderSegmented.querySelectorAll('button')) {
+    button.classList.toggle('is-active', button.dataset.aiProvider === provider);
+  }
+  els.aiEmbeddedGroup.hidden = provider !== 'embedded';
+  els.aiLocalGroup.hidden = provider !== 'local';
+  els.aiOnlineGroup.hidden = provider !== 'online';
   els.aiLocalBase.value = state.settings.aiLocalBase || '';
   els.aiLocalModel.value = state.settings.aiLocalModel || '';
   els.aiApiBase.value = state.settings.aiApiBase || '';
   els.aiApiKey.value = state.settings.aiApiKey || '';
   els.aiApiModel.value = state.settings.aiApiModel || '';
+  if (provider === 'embedded') refreshEmbeddedAiStatus();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1475,10 +1934,42 @@ function bindEditor() {
 
   els.voiceBtn.addEventListener('click', toggleVoice);
   els.voiceStop.addEventListener('click', stopVoice);
-  els.exportBtn.addEventListener('click', exportCurrent);
   els.deleteBtn.addEventListener('click', requestDelete);
   els.fontDown.addEventListener('click', () => setFontSize(state.settings.fontSize - 1));
   els.fontUp.addEventListener('click', () => setFontSize(state.settings.fontSize + 1));
+  els.pinBtn.addEventListener('click', togglePin);
+  els.ttsBtn.addEventListener('click', toggleSpeech);
+
+  els.tagInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ',') {
+      event.preventDefault();
+      addTagFromInput();
+    } else if (event.key === 'Backspace' && !els.tagInput.value) {
+      const tags = currentNote()?.tags || [];
+      if (tags.length) updateTags(tags.slice(0, -1));
+    }
+  });
+  els.tagInput.addEventListener('blur', () => {
+    if (els.tagInput.value.trim()) addTagFromInput();
+  });
+
+  els.exportBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleExportMenu();
+  });
+  els.exportText.addEventListener('click', () => {
+    toggleExportMenu(false);
+    exportCurrent();
+  });
+  els.exportPdf.addEventListener('click', () => {
+    toggleExportMenu(false);
+    exportPdf();
+  });
+  document.addEventListener('click', (event) => {
+    if (els.exportMenu.hidden) return;
+    if (event.target.closest('#exportMenu') || event.target.closest('#exportBtn')) return;
+    toggleExportMenu(false);
+  });
 }
 
 function bindSidebar() {
@@ -1501,6 +1992,38 @@ function bindSidebar() {
     els.searchClear.hidden = true;
     renderNotes();
     els.searchInput.focus();
+  });
+
+  els.sortBtn.addEventListener('click', () => {
+    const index = SORT_MODES.findIndex((item) => item.value === (state.settings.sortMode || 'recent'));
+    const next = SORT_MODES[(index + 1) % SORT_MODES.length];
+    persistSettings({ sortMode: next.value });
+    applySortMode();
+    renderNotes();
+  });
+
+  els.quickBackdrop.addEventListener('click', closeQuickSwitcher);
+  els.quickInput.addEventListener('input', filterQuick);
+  els.quickInput.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      quick.index = Math.min(quick.items.length - 1, quick.index + 1);
+      renderQuickList();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      quick.index = Math.max(0, quick.index - 1);
+      renderQuickList();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const note = quick.items[quick.index];
+      if (note) {
+        closeQuickSwitcher();
+        openNote(note.id);
+      }
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeQuickSwitcher();
+    }
   });
 }
 
@@ -1534,11 +2057,48 @@ function bindSettings() {
     persistSettings({ saveAudio: els.saveAudioToggle.checked });
   });
 
+  els.voiceModeSegmented.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-voice-mode]');
+    if (!button) return;
+    state.settings.voiceMode = button.dataset.voiceMode;
+    syncVoiceSettings();
+    persistSettings({ voiceMode: state.settings.voiceMode });
+  });
+
   els.aiProviderSegmented.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-ai-provider]');
     if (!button) return;
     persistSettings({ aiProvider: button.dataset.aiProvider });
     syncAiSettings();
+  });
+
+  els.aiEmbeddedDownload.addEventListener('click', async () => {
+    els.aiEmbeddedDownload.disabled = true;
+    els.aiEmbeddedProgress.hidden = false;
+    els.aiEmbeddedProgressBar.style.width = '0%';
+    els.aiEmbeddedProgressValue.textContent = '0%';
+    els.aiEmbeddedStatus.textContent = 'Baixando modelo de IA…';
+    try {
+      const result = await window.vidro.ai.downloadModel();
+      if (result?.ok) toast('Modelo de IA pronto.');
+      else if (result?.canceled) toast('Download cancelado.');
+      await refreshEmbeddedAiStatus();
+    } catch (error) {
+      els.aiEmbeddedStatus.textContent = `Erro ao baixar: ${error?.message || 'tente novamente.'}`;
+      els.aiEmbeddedDownload.disabled = false;
+    } finally {
+      els.aiEmbeddedProgress.hidden = true;
+    }
+  });
+
+  window.vidro.ai.onDownloadProgress((progress) => {
+    if (!progress) return;
+    els.aiEmbeddedProgress.hidden = false;
+    const pct = progress.total ? Math.max(0, Math.min(100, progress.percent || 0)) : 0;
+    els.aiEmbeddedProgressBar.style.width = `${pct}%`;
+    els.aiEmbeddedProgressValue.textContent = progress.total
+      ? `${pct.toFixed(0)}%`
+      : `${(progress.received / (1024 * 1024)).toFixed(0)} MB`;
   });
 
   const commitAiInputs = () => persistSettings({
@@ -1556,6 +2116,16 @@ function bindSettings() {
   els.openDataBtn.addEventListener('click', async () => {
     const result = await window.vidro.openDataFolder();
     if (!result.ok) toast('Não foi possível abrir a pasta.', 'error');
+  });
+
+  els.backupCreate.addEventListener('click', async () => {
+    const result = await window.vidro.backups.create();
+    if (result.ok) {
+      toast('Backup criado.');
+      loadBackups();
+    } else {
+      toast('Não foi possível criar o backup.', 'error');
+    }
   });
 
   systemLight.addEventListener('change', () => {
@@ -1626,7 +2196,8 @@ function bindShortcuts() {
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     const modalOpen = !els.settingsModal.hidden || !els.confirmModal.hidden
-      || !els.spellModal.hidden || !els.updateModal.hidden || !els.aiModal.hidden;
+      || !els.spellModal.hidden || !els.updateModal.hidden || !els.aiModal.hidden
+      || !els.quickModal.hidden;
 
     if (mod && !event.shiftKey && key === 'n') {
       event.preventDefault();
@@ -1634,6 +2205,15 @@ function bindShortcuts() {
     } else if (mod && event.shiftKey && key === 'v') {
       event.preventDefault();
       if (!modalOpen) toggleVoice();
+    } else if (mod && !event.shiftKey && key === 'p') {
+      event.preventDefault();
+      if (!modalOpen) openQuickSwitcher();
+    } else if (mod && event.shiftKey && key === 'f') {
+      event.preventDefault();
+      if (!modalOpen) toggleFocusMode();
+    } else if (event.key === 'F11') {
+      event.preventDefault();
+      window.vidro.window.toggleFullscreen();
     } else if (mod && key === 'f') {
       event.preventDefault();
       if (!modalOpen) {
@@ -1649,6 +2229,7 @@ function bindShortcuts() {
       if (!els.confirmModal.hidden) closeConfirm();
       else if (!els.spellModal.hidden) closeSpellModal();
       else if (!els.aiModal.hidden) closeAiModal();
+      else if (!els.quickModal.hidden) closeQuickSwitcher();
       else if (!els.updateModal.hidden) closeUpdateModal();
       else if (!els.settingsModal.hidden) closeSettings();
       else if (state.voice.active) stopVoice();
@@ -1692,6 +2273,7 @@ async function loadData() {
 
   applyTheme();
   applyFontSize(state.settings.fontSize);
+  applySortMode();
   renderNotes();
 
   const last = state.notes.find((note) => note.id === state.settings.lastNoteId);
@@ -1703,7 +2285,7 @@ async function loadData() {
 // Test hooks: only present when the window is opened with ?smoke=1.
 if (new URLSearchParams(window.location.search).has('smoke')) {
   window.__vidroVoiceModelTest = async () => {
-    const engine = await ensureVoice();
+    const engine = await ensureVoice('local');
     await engine.loadModel();
     return { ok: true };
   };
@@ -1728,7 +2310,7 @@ if (new URLSearchParams(window.location.search).has('smoke')) {
     };
     appendFinal('meio');
     state.voice.session.partial = 'parcial';
-    renderVoiceText();
+    renderVoiceText(true);
     const afterReplace = ta.value;
 
     // Manual edit while dictating: the session must re-anchor at the caret.
@@ -1748,7 +2330,7 @@ if (new URLSearchParams(window.location.search).has('smoke')) {
   };
 
   window.__vidroVoiceWavTest = async (wavBase64) => {
-    const engine = await ensureVoice();
+    const engine = await ensureVoice('local');
     const model = await engine.loadModel();
     const binary = atob(wavBase64);
     const bytes = new Uint8Array(binary.length);
@@ -1756,37 +2338,57 @@ if (new URLSearchParams(window.location.search).has('smoke')) {
     const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(bytes.buffer);
     const channel = audio.getChannelData(0);
 
-    const recognizer = new model.KaldiRecognizer(16000);
-    const finals = [];
-    let partial = '';
-    recognizer.on('result', (message) => {
-      const text = message?.result?.text;
-      if (text) finals.push(text);
-    });
-    recognizer.on('partialresult', (message) => {
-      partial = message?.result?.partial || '';
-    });
-
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const chunkSize = 8000;
-    for (let offset = 0; offset < channel.length; offset += chunkSize) {
-      const length = Math.min(chunkSize, channel.length - offset);
-      const buffer = new AudioBuffer({ length, numberOfChannels: 1, sampleRate: 16000 });
-      buffer.copyToChannel(channel.subarray(offset, offset + length), 0);
-      recognizer.acceptWaveform(buffer);
-      await wait(50);
-    }
-    const silence = new AudioBuffer({ length: 16000, numberOfChannels: 1, sampleRate: 16000 });
-    for (let i = 0; i < 6; i += 1) {
-      recognizer.acceptWaveform(silence);
-      await wait(180);
-    }
-    await wait(6000);
-    recognizer.remove();
-    const text = finals.join(' ').trim();
+    const runOnce = async (grammar) => {
+      const started = Date.now();
+      let recognizer;
+      try {
+        recognizer = grammar
+          ? new model.KaldiRecognizer(16000, grammar)
+          : new model.KaldiRecognizer(16000);
+      } catch (error) {
+        return { error: String(error?.message || error) };
+      }
+      const finals = [];
+      let partial = '';
+      recognizer.on('result', (message) => {
+        const text = message?.result?.text;
+        if (text) finals.push(text);
+      });
+      recognizer.on('partialresult', (message) => {
+        partial = message?.result?.partial || '';
+      });
+      // Pace audio at the real 16 kHz rate so worker decoding never lags behind.
+      const chunkSize = 1024;
+      for (let offset = 0; offset < channel.length; offset += chunkSize) {
+        const length = Math.min(chunkSize, channel.length - offset);
+        const buffer = new AudioBuffer({ length, numberOfChannels: 1, sampleRate: 16000 });
+        buffer.copyToChannel(channel.subarray(offset, offset + length), 0);
+        recognizer.acceptWaveform(buffer);
+        await wait(64);
+      }
+      const silence = new AudioBuffer({ length: 16000, numberOfChannels: 1, sampleRate: 16000 });
+      for (let i = 0; i < 6; i += 1) {
+        recognizer.acceptWaveform(silence);
+        await wait(180);
+      }
+      await wait(1200);
+      recognizer.remove();
+      await wait(800);
+      return { text: finals.join(' ').trim(), partial, finals: finals.length, ms: Date.now() - started };
+    };
+    const { buildDictationGrammar } = await import('./vocabulary.mjs');
+    const grammar = await buildDictationGrammar({
+      notes: [{ title: 'Compras', body: 'reunião com a equipe para revisar o orçamento do projeto e agendar a entrega' }],
+      personalWords: ['Orçamento'],
+      corrections: [{ from: 'norte', to: 'Notes' }],
+    });
+    const baseline = await runOnce(null);
+    const personalized = await runOnce(grammar);
+    const text = baseline.text || '';
     // Demonstrate the correction layer on the exact mistakes of this sample.
     const corrected = applyCorrections(text, [{ from: 'norte', to: 'Notes' }, { from: 'vós', to: 'voz' }]);
-    return { text, corrected, partial, duration: audio.duration, finals: finals.length };
+    return { text, corrected, baseline, personalized, grammarLength: grammar.length, duration: audio.duration };
   };
 }
 
@@ -1810,9 +2412,12 @@ async function init() {
     toast('Não consegui carregar suas notas.', 'error');
   }
 
-  // Parse the voice bundle while idle: startup stays light and the first
-  // dictation does not pay for it. The 32 MB model still loads on demand.
-  const warmVoice = () => ensureVoice().catch(() => {});
+  // Parse the local voice bundle while idle: startup stays light and the
+  // first dictation does not pay for it. The 32 MB model still loads on
+  // demand, and the online engine needs no warm-up at all.
+  const warmVoice = () => {
+    if (state.settings.voiceMode !== 'online') ensureVoice('local').catch(() => {});
+  };
   if (window.requestIdleCallback) window.requestIdleCallback(warmVoice);
   else setTimeout(warmVoice, 2000);
 

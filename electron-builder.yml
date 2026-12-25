@@ -11,6 +11,13 @@ files:
   - renderer-dist/**/*
   - package.json
   - LICENSE
+  # Only keep the CPU + Vulkan prebuilt binaries for the target platform.
+  # CUDA / ARM / macOS variants add ~500 MB and are not used by this app.
+  - '!node_modules/@node-llama-cpp/*cuda*/**'
+  - '!node_modules/@node-llama-cpp/win-arm64/**'
+  - '!node_modules/@node-llama-cpp/linux-arm*/**'
+  - '!node_modules/@node-llama-cpp/linux-riscv64/**'
+  - '!node_modules/@node-llama-cpp/mac-*/**'
 
 extraResources:
   - from: resources/vosk-model-pt.tar.gz

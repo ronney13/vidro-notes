@@ -4,6 +4,14 @@
 import * as VoskModule from 'vosk-browser';
 
 const MODEL_SAMPLE_RATE = 16000;
+// 1024 frames at 16 kHz = 64 ms per chunk (half the delay of 2048).
+const AUDIO_CHUNK_FRAMES = 1024;
+// Vosk only emits a final result after a silence endpoint. During continuous
+// speech the partial hypothesis grows forever, so decoding and UI updates get
+// progressively slower. Finalizing stable long partials keeps both bounded.
+const MAX_PARTIAL_WORDS = 10;
+const HARD_PARTIAL_WORDS = 16;
+const MIN_FINALIZE_INTERVAL_MS = 700;
 const createModel = VoskModule.createModel || VoskModule.default?.createModel;
 
 function friendlyError(error) {
@@ -58,6 +66,10 @@ export class VoiceDictation {
     this.raf = null;
     this.running = false;
     this.generation = 0;
+    this.partialText = '';
+    this.partialStable = 0;
+    this.lastFinalizeAt = 0;
+    this.autoFinalize = true;
   }
 
   get active() {
@@ -109,6 +121,13 @@ export class VoiceDictation {
     clearTimeout(this.idleTimer);
     this.idleTimer = null;
     this.shouldRecord = options.record !== false;
+    this.grammar = typeof options.grammar === 'string' && options.grammar.length > 2
+      ? options.grammar
+      : null;
+    this.autoFinalize = options.autoFinalize !== false;
+    this.partialText = '';
+    this.partialStable = 0;
+    this.lastFinalizeAt = 0;
     this.running = true;
     const generation = (this.generation += 1);
 
@@ -149,15 +168,48 @@ export class VoiceDictation {
 
       // Audio is resampled to 16 kHz above, so the recognizer always runs at
       // the model rate even when the context had to use another rate.
-      this.recognizer = new this.model.KaldiRecognizer(MODEL_SAMPLE_RATE);
+      // The optional grammar biases decoding toward the user's vocabulary.
+      this.recognizer = this.grammar
+        ? new this.model.KaldiRecognizer(MODEL_SAMPLE_RATE, this.grammar)
+        : new this.model.KaldiRecognizer(MODEL_SAMPLE_RATE);
       this.recognizer.on('result', (message) => {
         if (!this.running) return;
+        this.partialText = '';
+        this.partialStable = 0;
+        this.lastFinalizeAt = Date.now();
         const text = message?.result?.text;
         if (text) this.emit('final', text);
       });
       this.recognizer.on('partialresult', (message) => {
         if (!this.running) return;
-        this.emit('partial', message?.result?.partial || '');
+        const text = message?.result?.partial || '';
+        if (!text) {
+          this.partialText = '';
+          this.partialStable = 0;
+          this.emit('partial', '');
+          return;
+        }
+        this.partialStable = text === this.partialText ? this.partialStable + 1 : 0;
+        this.partialText = text;
+        const words = text.trim().split(/\s+/).filter(Boolean);
+        const now = Date.now();
+        const shouldFinalize = this.autoFinalize
+          && (words.length >= HARD_PARTIAL_WORDS
+            || (words.length >= MAX_PARTIAL_WORDS && this.partialStable >= 2))
+          && now - this.lastFinalizeAt >= MIN_FINALIZE_INTERVAL_MS;
+        if (shouldFinalize) {
+          // FinalResult closes the current utterance and resets the decoder,
+          // keeping both recognition cost and editor updates flat while speaking.
+          this.lastFinalizeAt = now;
+          try {
+            this.recognizer.retrieveFinalResult();
+          } catch (error) {
+            console.warn('[voice] early finalize failed', error);
+            this.emit('partial', text);
+          }
+          return;
+        }
+        this.emit('partial', text);
       });
 
       const source = context.createMediaStreamSource(stream);
@@ -169,8 +221,7 @@ export class VoiceDictation {
       this.analyser = analyser;
       source.connect(analyser);
 
-      // 2048 frames at 16 kHz = 128 ms per chunk, half the latency of 4096.
-      const processor = context.createScriptProcessor(2048, 1, 1);
+      const processor = context.createScriptProcessor(AUDIO_CHUNK_FRAMES, 1, 1);
       this.processor = processor;
       processor.onaudioprocess = (event) => {
         if (!this.running || !this.recognizer) return;
@@ -277,6 +328,8 @@ export class VoiceDictation {
   async stop() {
     this.running = false;
     this.generation += 1;
+    this.partialText = '';
+    this.partialStable = 0;
 
     if (this.raf) {
       cancelAnimationFrame(this.raf);

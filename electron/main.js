@@ -10,6 +10,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const crypto = require('node:crypto');
+const embeddedAi = require('./embedded-ai');
 
 app.setName('Vidro Notes');
 
@@ -34,6 +35,7 @@ const SETTINGS_DEFAULTS = {
   lastNoteId: '',
   corrections: [],
   personalWords: [],
+  voiceMode: 'local',
   saveAudio: true,
   aiProvider: 'local',
   aiLocalBase: 'http://127.0.0.1:11434/v1',
@@ -41,6 +43,7 @@ const SETTINGS_DEFAULTS = {
   aiApiBase: 'https://api.openai.com/v1',
   aiApiKey: '',
   aiApiModel: 'gpt-4o-mini',
+  sortMode: 'recent',
 };
 
 const MAX_NOTE_LENGTH = 2_000_000;
@@ -105,13 +108,23 @@ function sanitizeSettings(value) {
         .slice(0, 1000)
     : [];
   settings.saveAudio = settings.saveAudio !== false;
-  settings.aiProvider = settings.aiProvider === 'online' ? 'online' : 'local';
+  settings.voiceMode = ['local', 'online'].includes(settings.voiceMode) ? settings.voiceMode : 'local';
+  settings.aiProvider = ['embedded', 'local', 'online'].includes(settings.aiProvider) ? settings.aiProvider : 'local';
   settings.aiLocalBase = sanitizeAiUrl(settings.aiLocalBase, SETTINGS_DEFAULTS.aiLocalBase);
   settings.aiApiBase = sanitizeAiUrl(settings.aiApiBase, SETTINGS_DEFAULTS.aiApiBase);
   settings.aiLocalModel = cleanShort(settings.aiLocalModel, SETTINGS_DEFAULTS.aiLocalModel, 120);
   settings.aiApiModel = cleanShort(settings.aiApiModel, SETTINGS_DEFAULTS.aiApiModel, 120);
   settings.aiApiKey = typeof settings.aiApiKey === 'string' ? settings.aiApiKey.trim().slice(0, 500) : '';
+  settings.sortMode = ['recent', 'oldest', 'title'].includes(settings.sortMode) ? settings.sortMode : 'recent';
   return settings;
+}
+
+function sanitizeTags(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value
+    .filter((tag) => typeof tag === 'string' && tag.trim())
+    .map((tag) => tag.trim().replace(/\s+/g, ' ').slice(0, 40)))]
+    .slice(0, 20);
 }
 
 function cleanShort(value, fallback, max) {
@@ -222,6 +235,8 @@ function normalizeNote(raw) {
     id,
     title: cleanTitle(raw.title),
     body: cleanString(raw.body),
+    tags: sanitizeTags(raw.tags),
+    pinned: Boolean(raw.pinned),
     recordings: sanitizeRecordings(raw.recordings),
     createdAt: Number(raw.createdAt) || now,
     updatedAt: Number(raw.updatedAt) || now,
@@ -278,6 +293,8 @@ async function updateNote(id, patch = {}) {
   if (!note) throw new Error('Nota não encontrada.');
   if (Object.prototype.hasOwnProperty.call(patch, 'title')) note.title = cleanTitle(patch.title);
   if (Object.prototype.hasOwnProperty.call(patch, 'body')) note.body = cleanString(patch.body);
+  if (Object.prototype.hasOwnProperty.call(patch, 'tags')) note.tags = sanitizeTags(patch.tags);
+  if (Object.prototype.hasOwnProperty.call(patch, 'pinned')) note.pinned = Boolean(patch.pinned);
   note.updatedAt = Date.now();
   await writeNotes(notes);
   return note;
@@ -476,6 +493,140 @@ function safeFileName(value) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Backups                                                             */
+/* ------------------------------------------------------------------ */
+
+function backupsDir() {
+  return path.join(app.getPath('userData'), 'backups');
+}
+
+function isSafeBackupName(value) {
+  return typeof value === 'string'
+    && path.basename(value) === value
+    && /^notes-[A-Za-z0-9._-]+\.json$/.test(value);
+}
+
+async function pruneBackups(max = 30) {
+  const dir = backupsDir();
+  const entries = (await fsp.readdir(dir).catch(() => []))
+    .filter((name) => /^notes-.*\.json$/.test(name))
+    .sort();
+  while (entries.length > max) {
+    const oldest = entries.shift();
+    await fsp.rm(path.join(dir, oldest), { force: true }).catch(() => {});
+  }
+}
+
+async function createBackup(reason = 'manual') {
+  const notesFile = userFile('notes.json');
+  if (!fs.existsSync(notesFile)) return null;
+  const dir = backupsDir();
+  await fsp.mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const name = `notes-${stamp}-${reason}.json`;
+  await fsp.copyFile(notesFile, path.join(dir, name));
+  await pruneBackups();
+  return name;
+}
+
+// At most one automatic backup every 6 hours (plus one per app start if old).
+async function maybeAutoBackup() {
+  const dir = backupsDir();
+  const entries = (await fsp.readdir(dir).catch(() => []))
+    .filter((name) => /^notes-.*\.json$/.test(name))
+    .sort();
+  const newest = entries[entries.length - 1];
+  if (newest) {
+    const stat = await fsp.stat(path.join(dir, newest)).catch(() => null);
+    if (stat && Date.now() - stat.mtimeMs < 6 * 60 * 60 * 1000) return;
+  }
+  await createBackup('auto');
+}
+
+/* ------------------------------------------------------------------ */
+/* PDF export                                                          */
+/* ------------------------------------------------------------------ */
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[char]));
+}
+
+function printableNoteHtml(note) {
+  const date = new Date(note.updatedAt || Date.now()).toLocaleString('pt-BR');
+  const tags = (note.tags || [])
+    .map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`)
+    .join('');
+  return `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>${escapeHtml(note.title || 'Nota')}</title>
+<style>
+  @page { size: A4; margin: 20mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #1c1b2a; font-family: "Segoe UI", Inter, system-ui, sans-serif; font-size: 12pt; line-height: 1.65; }
+  h1 { font-size: 24pt; letter-spacing: -0.02em; margin: 0 0 6px; }
+  .meta { color: #77748c; font-size: 9pt; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 22px; }
+  .tag { border: 1px solid #d9d5ee; border-radius: 999px; padding: 1px 8px; font-size: 8pt; color: #5b4b9c; }
+  .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .foot { margin-top: 28px; padding-top: 10px; border-top: 1px solid #e6e3f2; color: #9995ad; font-size: 8pt; display: flex; justify-content: space-between; }
+  .brand { color: #7c5cff; font-weight: 600; }
+</style>
+</head>
+<body>
+  <h1>${escapeHtml(note.title || 'Sem título')}</h1>
+  <div class="meta"><span>${escapeHtml(date)}</span>${tags}</div>
+  <div class="body">${escapeHtml(note.body)}</div>
+  <div class="foot"><span class="brand">Vidro Notes</span><span>versão ${escapeHtml(app.getVersion())}</span></div>
+</body>
+</html>`;
+}
+
+async function exportPdf(id) {
+  const note = (await readNotes()).find((item) => item.id === id);
+  if (!note) return { ok: false, error: 'Nota não encontrada.' };
+
+  let targetPath;
+  if (SMOKE_TEST) {
+    targetPath = path.join(app.getPath('temp'), 'vidro-smoke.pdf');
+  } else {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Exportar nota em PDF',
+      defaultPath: path.join(app.getPath('documents'), `${safeFileName(note.title)}.pdf`),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    });
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+    targetPath = result.filePath;
+  }
+
+  const tmp = path.join(app.getPath('temp'), `vidro-print-${Date.now()}.html`);
+  await fsp.writeFile(tmp, printableNoteHtml(note), 'utf8');
+  const printWindow = new BrowserWindow({
+    show: false,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+
+  try {
+    await printWindow.loadFile(tmp);
+    const pdf = await printWindow.webContents.printToPDF({
+      printBackground: true,
+      preferCSSPageSize: true,
+    });
+    await fsp.writeFile(targetPath, pdf);
+    return { ok: true, path: targetPath };
+  } finally {
+    printWindow.destroy();
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Window                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -633,6 +784,10 @@ function createWindow() {
             const created = await api.notes.create({ title: 'Smoke', body: 'olá vidro' });
             const updated = await api.notes.update(created.id, { body: 'olá vidro, editado' });
             const listed = await api.notes.list();
+            const tagged = await api.notes.update(created.id, { tags: ['trabalho', 'ideia'], pinned: true });
+            const backupCreated = await api.backups.create();
+            const backupList = await api.backups.list();
+            const pdfResult = await api.notes.exportPdf(created.id);
             const savedRecording = await api.recordings.save({
               noteId: created.id,
               data: new Uint8Array([1, 2, 3, 4, 5, 6]),
@@ -655,6 +810,13 @@ function createWindow() {
             const savedSettings = (await api.notes.list()).settings;
             const settingsCheck = savedSettings.corrections.length + ':' + savedSettings.personalWords[0];
             let aiCheck = 'skipped';
+            let aiModelStatusCheck = 'skipped';
+            try {
+              const st = await window.vidro.ai.modelStatus();
+              aiModelStatusCheck = typeof st.downloaded === 'boolean' ? 'ok' : 'bad';
+            } catch (error) {
+              aiModelStatusCheck = 'failed: ' + (error && error.message ? error.message : error);
+            }
             try {
               await api.settings.set({
                 aiProvider: 'local',
@@ -715,8 +877,12 @@ function createWindow() {
               removed,
               after: after.notes.length,
               recordingCheck: savedRecording ? ((recordingBytes?.length || 0) + ':' + recordingAfterDelete) : 'failed',
+              tagsCheck: tagged.tags.join(',') + ':' + tagged.pinned,
+              backupCheck: backupCreated.ok ? backupList.length : 'failed',
+              pdfCheck: pdfResult.ok ? 'ok' : String(pdfResult.error || 'failed'),
               settingsCheck,
               aiCheck,
+              aiModelStatusCheck,
               voiceCheck,
               spellCheck,
               insertCheck,
@@ -917,17 +1083,42 @@ function registerIpc() {
     return { ok: imported.length > 0, notes: imported };
   });
 
+  ipcMain.handle('notes:export-pdf', (_event, id) => exportPdf(id));
+
+  ipcMain.handle('backups:list', async () => {
+    const dir = backupsDir();
+    const entries = (await fsp.readdir(dir).catch(() => []))
+      .filter((name) => /^notes-.*\.json$/.test(name));
+    const items = [];
+    for (const name of entries) {
+      const stat = await fsp.stat(path.join(dir, name)).catch(() => null);
+      if (stat) items.push({ name, size: stat.size, createdAt: stat.mtimeMs });
+    }
+    return items.sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
+  });
+
+  ipcMain.handle('backups:create', async () => {
+    const name = await createBackup('manual');
+    return { ok: Boolean(name), name };
+  });
+
+  ipcMain.handle('backups:restore', async (_event, name) => {
+    if (!isSafeBackupName(name)) return { ok: false, error: 'Backup inválido.' };
+    const source = path.join(backupsDir(), name);
+    if (!fs.existsSync(source)) return { ok: false, error: 'Backup não encontrado.' };
+    await withNotesLock(async () => {
+      await createBackup('before-restore');
+      await fsp.copyFile(source, userFile('notes.json'));
+      notesCache = null;
+      await readNotes();
+    });
+    return { ok: true };
+  });
+
   ipcMain.handle('settings:set', (_event, patch) => setSettings(patch || {}));
 
   ipcMain.handle('ai:complete', async (_event, payload = {}) => {
     const settings = getSettings();
-    const local = settings.aiProvider !== 'online';
-    const base = local ? settings.aiLocalBase : settings.aiApiBase;
-    const model = local ? settings.aiLocalModel : settings.aiApiModel;
-    const key = local ? '' : settings.aiApiKey;
-
-    if (!local && !key) throw new Error('Configure uma chave de API em Ajustes → Inteligência artificial.');
-    if (!model) throw new Error('Escolha um modelo de IA em Ajustes.');
     const messages = Array.isArray(payload.messages)
       ? payload.messages
           .filter((message) => message
@@ -937,6 +1128,27 @@ function registerIpc() {
           .map((message) => ({ role: message.role, content: message.content.slice(0, 40000) }))
       : [];
     if (!messages.length) throw new Error('Nada para enviar à IA.');
+
+    if (settings.aiProvider === 'embedded') {
+      const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+      const conversation = messages.filter((m) => m.role !== 'system');
+      const last = conversation[conversation.length - 1];
+      const history = conversation.slice(0, -1)
+        .map((m) => `${m.role === 'assistant' ? 'Assistente' : 'Usuário'}: ${m.content}`)
+        .join('\n\n');
+      const user = history
+        ? `${history}\n\nUsuário: ${last?.content || ''}\nAssistente:`
+        : (last?.content || '');
+      return embeddedAi.generate({ system, user });
+    }
+
+    const local = settings.aiProvider !== 'online';
+    const base = local ? settings.aiLocalBase : settings.aiApiBase;
+    const model = local ? settings.aiLocalModel : settings.aiApiModel;
+    const key = local ? '' : settings.aiApiKey;
+
+    if (!local && !key) throw new Error('Configure uma chave de API em Ajustes → Inteligência artificial.');
+    if (!model) throw new Error('Escolha um modelo de IA em Ajustes.');
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 180000);
@@ -975,6 +1187,23 @@ function registerIpc() {
     } finally {
       clearTimeout(timer);
     }
+  });
+
+  let aiDownload = null;
+  ipcMain.handle('ai:model-status', () => embeddedAi.status());
+  ipcMain.handle('ai:download-model', async (event) => {
+    if (aiDownload) return aiDownload;
+    const controller = new AbortController();
+    aiDownload = (async () => {
+      try {
+        return await embeddedAi.download((progress) => {
+          event.sender.send('ai:download-progress', progress);
+        }, controller.signal);
+      } finally {
+        aiDownload = null;
+      }
+    })();
+    return aiDownload;
   });
 
   ipcMain.handle('recordings:save', async (_event, payload = {}) => {
@@ -1084,6 +1313,9 @@ function registerIpc() {
     else mainWindow.maximize();
   });
   ipcMain.on('window:close', () => mainWindow?.close());
+  ipcMain.on('window:toggle-fullscreen', () => {
+    if (mainWindow) mainWindow.setFullScreen(!mainWindow.isFullScreen());
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1112,6 +1344,7 @@ if (!gotLock) {
     // Warm up the note store so a corrupt file is handled before the UI reads it.
     try {
       await withNotesLock(() => readNotes());
+      await maybeAutoBackup();
     } catch {
       /* the renderer will surface the failure */
     }

@@ -10,11 +10,19 @@ Repositório oficial: **https://github.com/ronney13/vidro-notes**
 ![Linux](https://img.shields.io/badge/Linux-Ubuntu%20%7C%20Mint-f4a728)
 
 ## Destaques
+- **Fixar e ordenar notas**: prenda notas importantes no topo e alterne entre recentes, antigas ou A-Z.
+- **Busca rápida (Ctrl+P)**: encontre e abra qualquer nota sem tirar a mão do teclado.
+- **Modo foco / tela cheia**: esconda a lateral e use F11 para escrever sem distrações.
+- **Ler em voz alta**: o app lê a nota usando a voz do sistema (pt-BR quando disponível).
+- **Backup automático**: cópias de segurança locais e restauração em Ajustes.
+- **Exportar em PDF**: gere um PDF bonito da nota com um clique.
+- **Etiquetas**: marque notas por assunto e encontre por tag na busca.
+- **IA embutida no app**: modelo local leve, baixado sob demanda (sem aumentar o instalador); também suporta Ollama/LM Studio e API online.
 
 - **Liquid glass**: camadas translúcidas, reflexos que seguem o cursor, aurora animada e tipografia calma.
 - **Ditado por voz**: fale e o texto aparece no editor em tempo real, com onda de áudio reagindo ao microfone.
 - **Gravador integrado**: o áudio do ditado é salvo e anexado à nota, com player para ouvir e excluir.
-- **100% offline**: o reconhecimento usa o modelo Vosk local; nenhum áudio sai do computador.
+- **Local por padrão, online opcional**: o reconhecimento offline usa o modelo Vosk local (nenhum áudio sai do computador); se preferir, dá para ditar pela nuvem (Web Speech API, pt-BR).
 - **Notas locais**: salvamento automático, busca instantânea, importação e exportação `.txt`/`.md`.
 - **Corretor ortográfico em português**: revisão offline do texto (inclusive o ditado) com sugestões em um clique e dicionário pessoal.
 - **Assistente de IA**: resumir, corrigir, continuar, traduzir, gerar título e perguntar sobre a nota, com provedor local (Ollama/LM Studio) ou online (API compatível com OpenAI).
@@ -27,12 +35,12 @@ Os arquivos finais ficam na pasta `dist/`:
 
 | Sistema | Arquivo | Formato |
 | --- | --- | --- |
-| Windows 11 | `Vidro-Notes-1.2.0-x64-Setup.exe` | Instalador NSIS (com atualização) |
-| Windows 11 | `Vidro-Notes-1.2.0-x64.msi` | Pacote MSI |
-| Qualquer Linux | `Vidro-Notes-1.2.0.AppImage` | AppImage portátil (com atualização) |
-| Ubuntu / Linux Mint / Debian | `vidro-notes_1.2.0_amd64.deb` | pacote `.deb` |
-| Fedora / openSUSE | `vidro-notes-1.2.0.x86_64.rpm` | pacote `.rpm` |
-| Arch / Manjaro | `vidro-notes-1.2.0.pacman` | pacote `.pacman` |
+| Windows 11 | `Vidro-Notes-1.3.0-x64-Setup.exe` | Instalador NSIS (com atualização) |
+| Windows 11 | `Vidro-Notes-1.3.0-x64.msi` | Pacote MSI |
+| Qualquer Linux | `Vidro-Notes-1.3.0.AppImage` | AppImage portátil (com atualização) |
+| Ubuntu / Linux Mint / Debian | `vidro-notes_1.3.0_amd64.deb` | pacote `.deb` |
+| Fedora / openSUSE | `vidro-notes-1.3.0.x86_64.rpm` | pacote `.rpm` |
+| Arch / Manjaro | `vidro-notes-1.3.0.pacman` | pacote `.pacman` |
 
 As versões publicadas também ficam em
 [GitHub Releases](https://github.com/ronney13/vidro-notes/releases).
@@ -46,20 +54,20 @@ Como os instaladores não têm assinatura de código, o SmartScreen pode avisar:
 
 ```bash
 # AppImage (qualquer distro)
-chmod +x "Vidro Notes-1.0.0.AppImage"
-./"Vidro Notes-1.0.0.AppImage"
+chmod +x "Vidro Notes-1.3.0.AppImage"
+./"Vidro Notes-1.3.0.AppImage"
 # Se aparecer erro de FUSE (comum no Ubuntu 24.04):
 #   sudo apt install libfuse2
-#   ou ./"Vidro Notes-1.0.0.AppImage" --appimage-extract-and-run
+#   ou ./"Vidro Notes-1.3.0.AppImage" --appimage-extract-and-run
 
 # Ubuntu / Linux Mint / Debian
-sudo apt install ./vidro-notes_1.0.0_amd64.deb
+sudo apt install ./vidro-notes_1.3.0_amd64.deb
 
 # Fedora / openSUSE
-sudo dnf install ./vidro-notes-1.0.0.x86_64.rpm
+sudo dnf install ./vidro-notes-1.3.0.x86_64.rpm
 
 # Arch / Manjaro
-sudo pacman -U ./vidro-notes-1.0.0.pacman
+sudo pacman -U ./vidro-notes-1.3.0.pacman
 ```
 
 O corretor interno funciona sem dependências. Para os sublinhados nativos do sistema no Linux,
@@ -90,33 +98,43 @@ Os comandos funcionam no meio da frase: “reunião amanhã nova linha levar os 
 vira duas linhas com pontuação. Palavras soltas como “ponto” só viram comando quando faladas
 sozinhas, para não estragar o texto normal.
 
-O reconhecimento usa o modelo `vosk-model-small-pt-0.3` (Vosk / Alpha Cephei, Apache-2.0),
-embutido no aplicativo (~31 MB). Ele é pequeno e rápido, mas pode confundir palavras parecidas.
-Para isso existe a camada de **correções de ditado** (Ajustes → Voz): cada linha
-`ouvido = escrito` substitui automaticamente o que o modelo errou, por exemplo
-`norte = Notes` ou `vós = voz`. As regras valem para palavras ou frases inteiras,
-sem diferenciar maiúsculas de minúsculas.
+Em **Ajustes → Voz** dá para escolher o motor de ditado:
 
-O modelo não adiciona pontuação sozinho; use os comandos de voz ou o campo de correções.
+- **Local** (padrão): reconhecimento offline com o modelo `vosk-model-small-pt-0.3`
+  (Vosk / Alpha Cephei, Apache-2.0, ~31 MB embutido). Nenhum áudio sai do computador.
+  Uma gramática pessoal sempre ativa enviesa o reconhecedor para o seu vocabulário:
+  palavras das suas notas, palavras pessoais e o lado direito das correções ganham peso,
+  e o texto parcial é finalizado automaticamente nas pausas, sem o atraso crescente
+  de falas longas.
+- **Online**: reconhecimento na nuvem pela Web Speech API (pt-BR), para quem prefere
+  mais precisão — ele exige internet, já pontua o texto e envia o áudio ao serviço
+  de voz do sistema. Se o serviço estiver indisponível, o app avisa e sugere o modo Local.
+
+Nos dois modos vale a camada de **correções de ditado** (Ajustes → Voz): cada linha
+`ouvido = escrito` substitui automaticamente o que foi ouvido errado, por exemplo
+`norte = Notes` ou `vós = voz`. As regras valem para palavras ou frases inteiras,
+sem diferenciar maiúsculas de minúsculas, já nos resultados provisórios enquanto você fala.
+
+No modo Local o modelo não adiciona pontuação sozinho; use os comandos de voz ou o campo de correções.
 O texto final continua editável normalmente.
 
 ## Assistente de IA
 
-O botão ✦ no editor abre o assistente. Ele usa a nota aberta como contexto para **resumir**,
+O botão de brilho no editor abre o assistente. Ele usa a nota aberta como contexto para **resumir**,
 **corrigir e melhorar**, **continuar** o texto, **traduzir**, sugerir um **título** e responder
 perguntas. A resposta pode ser copiada, inserida no cursor ou usada para substituir a nota
 (com `Ctrl + Z` para desfazer).
 
-Configure em **Ajustes → Inteligência artificial**:
+Configure em **Ajustes > Inteligência artificial**:
 
-- **Local (Ollama / LM Studio)** — o modelo roda no seu PC. Exemplo com Ollama:
+- **Embutida (recomendado para começar)** - roda direto no app, no seu PC. O modelo leve
+  (Qwen2.5 0.5B, ~470 MB) é baixado sob demanda na primeira vez; nada é enviado para fora. É um modelo compacto, ideal para tarefas rápidas; para resultados mais fortes, use o modo Local ou Online.
+- **Local (Ollama / LM Studio)** - usa um modelo já instalado no seu PC. Exemplo com Ollama:
   `ollama pull qwen2.5:1.5b` e endpoint `http://127.0.0.1:11434/v1`.
-- **Online** — qualquer API compatível com OpenAI (OpenAI, Groq, Together, OpenRouter…),
+- **Online** - qualquer API compatível com OpenAI (OpenAI, Groq, Together, OpenRouter...),
   com endpoint, chave e modelo.
 
-Nada é enviado sem você pedir uma ação. No modo online, o texto da nota vai para o provedor
-configurado; no modo local, ele não sai do computador.
-
+Nada é enviado sem você pedir uma ação. No modo embutido/local, o texto não sai do computador.
 ## Atualizações
 
 O botão **Atualizar** na barra lateral verifica o GitHub Releases, baixa a nova versão e instala
@@ -138,6 +156,17 @@ Dicionário: VERO 3.2 (Raimundo Santos Moura), LGPLv3/MPL, via
 [LibreOffice Dictionaries](https://github.com/LibreOffice/dictionaries/tree/master/pt_BR).
 
 ## Atalhos
+
+| Atalho | Ação |
+| --- | --- |
+| Ctrl + N | Nova nota |
+| Ctrl + S | Salvar agora |
+| Ctrl + F | Buscar notas |
+| Ctrl + P | Busca rápida de notas |
+| Ctrl + Shift + F | Modo foco |
+| F11 | Tela cheia |
+| Ctrl + Shift + V | Começar/parar ditado |
+
 
 | Atalho | Ação |
 | --- | --- |
@@ -170,7 +199,9 @@ Estrutura:
 electron/           processo principal + preload
 src/                interface (HTML, CSS, JS)
   js/app.js         notas, editor, atalhos, integração
-  js/voice.js       ditado com vosk-browser (WASM)
+  js/voice.js       ditado local com vosk-browser (WASM)
+  js/voice-online.js ditado online (Web Speech API)
+  js/vocabulary.mjs gramática pessoal do Vosk (notas + correções)
 scripts/            ícones e builds
 resources/          modelo de voz (tar.gz)
 renderer-dist/      build do Vite (gerado)
@@ -201,9 +232,13 @@ primeira execução.
 
 Notas, áudio e o modelo de voz ficam na sua máquina. O app só acessa a rede se você pedir:
 para verificar/baixar atualizações (GitHub) ou para usar a IA online (o texto da nota é
-enviado ao provedor que você configurar). No modo de IA local, nada sai do computador.
+enviado ao provedor que você configurar). No modo de IA embutida ou local, nada sai do computador.
 
 ## Licença
 
 Código do aplicativo: MIT (veja `LICENSE`).
 Modelo de voz: Apache-2.0, distribuído pelo [Vosk / Alpha Cephei](https://alphacephei.com/vosk/models).
+
+
+
+

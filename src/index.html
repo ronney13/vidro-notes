@@ -33,6 +33,10 @@
       </div>
 
       <div class="window-controls">
+        <button class="win-btn focus-btn" id="focusBtn" aria-label="Modo foco" title="Modo foco (Ctrl+Shift+F)" aria-pressed="false">
+          <svg class="icon"><use href="#i-focus"></use></svg>
+        </button>
+        <span class="win-sep" aria-hidden="true"></span>
         <button class="win-btn" id="winMin" aria-label="Minimizar">
           <svg class="icon"><use href="#i-minimize"></use></svg>
         </button>
@@ -60,6 +64,14 @@
             <button class="search-clear" id="searchClear" aria-label="Limpar busca" hidden>
               <svg class="icon"><use href="#i-close"></use></svg>
             </button>
+          </div>
+
+          <div class="sidebar-tools">
+            <button class="sort-btn" id="sortBtn" title="Mudar ordenação das notas">
+              <svg class="icon"><use href="#i-sort"></use></svg>
+              <span id="sortLabel">Recentes</span>
+            </button>
+            <span class="notes-count" id="notesCount"></span>
           </div>
         </div>
 
@@ -110,6 +122,9 @@
           <header class="editor-head">
             <input id="noteTitle" class="note-title" type="text" placeholder="Sem título" maxlength="300" spellcheck="false" aria-label="Título da nota">
             <div class="editor-actions">
+              <button class="icon-btn pin-toggle" id="pinBtn" title="Fixar nota" aria-label="Fixar nota" aria-pressed="false">
+                <svg class="icon"><use href="#i-pin"></use></svg>
+              </button>
               <button class="icon-btn voice-toggle" id="voiceBtn" title="Ditar por voz (Ctrl+Shift+V)" aria-label="Ditar por voz" aria-pressed="false">
                 <svg class="icon"><use href="#i-mic"></use></svg>
               </button>
@@ -119,14 +134,27 @@
               <button class="icon-btn" id="aiBtn" title="Assistente de IA" aria-label="Assistente de IA">
                 <svg class="icon"><use href="#i-spark"></use></svg>
               </button>
-              <button class="icon-btn" id="exportBtn" title="Exportar nota" aria-label="Exportar nota">
+              <button class="icon-btn" id="ttsBtn" title="Ler a nota em voz alta" aria-label="Ler a nota em voz alta" aria-pressed="false">
+                <svg class="icon"><use href="#i-volume"></use></svg>
+              </button>
+              <button class="icon-btn" id="exportBtn" title="Exportar nota" aria-label="Exportar nota" aria-haspopup="menu" aria-expanded="false">
                 <svg class="icon"><use href="#i-download"></use></svg>
               </button>
               <button class="icon-btn icon-btn-danger" id="deleteBtn" title="Excluir nota" aria-label="Excluir nota">
                 <svg class="icon"><use href="#i-trash"></use></svg>
               </button>
+
+              <div class="export-menu glass" id="exportMenu" hidden role="menu">
+                <button type="button" id="exportText" role="menuitem"><svg class="icon"><use href="#i-note"></use></svg>Texto (.txt / .md)</button>
+                <button type="button" id="exportPdf" role="menuitem"><svg class="icon"><use href="#i-pdf"></use></svg>PDF</button>
+              </div>
             </div>
           </header>
+
+          <div class="tags-row">
+            <div class="tag-list" id="tagList"></div>
+            <input class="tag-input" id="tagInput" type="text" placeholder="+ etiqueta" maxlength="40" spellcheck="false" aria-label="Adicionar etiqueta">
+          </div>
 
           <textarea id="noteBody" class="note-body" placeholder="Comece a escrever…" spellcheck="true" lang="pt-BR" aria-label="Conteúdo da nota"></textarea>
 
@@ -215,9 +243,13 @@
           <div class="voice-info">
             <div class="voice-info-main">
               <span class="setting-title">Ditado por voz</span>
-              <span class="setting-sub">Reconhecimento local com o modelo em português (Brasil). Seu áudio não sai deste computador.</span>
+              <span class="setting-sub" id="voiceModeSub">Reconhecimento local com o modelo em português (Brasil). Seu áudio não sai deste computador.</span>
             </div>
-            <span class="chip chip-online"><span></span>Local</span>
+            <span class="chip chip-online"><span></span><span id="voiceModeChip">Local</span></span>
+          </div>
+          <div class="segmented" id="voiceModeSegmented" role="group" aria-label="Motor de voz">
+            <button type="button" data-voice-mode="local">Local</button>
+            <button type="button" data-voice-mode="online">Online</button>
           </div>
           <p class="setting-hint">Ative pelo botão de microfone no editor ou com <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>V</kbd>. Na primeira vez, o modelo leva alguns segundos para carregar.</p>
           <div class="corrections-field">
@@ -243,11 +275,28 @@
           <div class="setting-row">
             <div class="setting-copy">
               <span class="setting-title">Onde a IA roda</span>
-              <span class="setting-sub">Local mantém tudo no seu PC; online usa um provedor com chave.</span>
+              <span class="setting-sub">Embutida roda direto no app (modelo baixado sob demanda). Local usa Ollama/LM Studio. Online usa uma chave.</span>
             </div>
             <div class="segmented" id="aiProviderSegmented" role="group" aria-label="Provedor de IA">
+              <button type="button" data-ai-provider="embedded">Embutida</button>
               <button type="button" data-ai-provider="local">Local</button>
               <button type="button" data-ai-provider="online">Online</button>
+            </div>
+          </div>
+
+          <div class="ai-settings-group" id="aiEmbeddedGroup" hidden>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <span class="setting-title">Modelo embutido</span>
+                <span class="setting-sub" id="aiEmbeddedStatus">Modelo compacto (~470 MB), baixado só quando você pedir.</span>
+                <div class="ai-progress" id="aiEmbeddedProgress" hidden>
+                  <div class="progress-track" aria-hidden="true">
+                    <div class="progress-bar" id="aiEmbeddedProgressBar" style="width:0%"></div>
+                  </div>
+                  <span class="progress-value" id="aiEmbeddedProgressValue">0%</span>
+                </div>
+              </div>
+              <button class="ghost-btn" id="aiEmbeddedDownload">Baixar modelo</button>
             </div>
           </div>
 
@@ -292,7 +341,7 @@
             </div>
           </div>
 
-          <p class="setting-hint">Para IA local, instale o <strong>Ollama</strong> e rode <code>ollama pull qwen2.5:1.5b</code> (ou use o LM Studio). Para IA online, qualquer provedor compatível com OpenAI funciona. Nada é enviado sem você pedir uma ação.</p>
+          <p class="setting-hint">A IA <strong>embutida</strong> roda no seu computador após baixar o modelo (não aumenta o instalador). A <strong>local</strong> usa Ollama/LM Studio. A <strong>online</strong> usa um provedor compatível com OpenAI. Nada é enviado sem você pedir uma ação.</p>
         </section>
 
         <section class="setting-group">
@@ -304,6 +353,14 @@
             </div>
             <button class="ghost-btn" id="openDataBtn">Abrir pasta</button>
           </div>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <span class="setting-title">Backups automáticos</span>
+              <span class="setting-sub" id="backupSummary">Cópias de segurança das suas notas.</span>
+            </div>
+            <button class="ghost-btn" id="backupCreate">Criar agora</button>
+          </div>
+          <div class="backup-list" id="backupList"></div>
         </section>
 
         <section class="setting-group">
@@ -392,6 +449,23 @@
         <button class="ghost-btn" id="updateReleases">Ver no GitHub</button>
         <button class="primary-btn" id="updateAction">Verificar atualizações</button>
       </footer>
+    </div>
+  </div>
+
+  <!-- Quick switcher -->
+  <div class="modal quick-modal" id="quickModal" hidden>
+    <div class="modal-backdrop" id="quickBackdrop"></div>
+    <div class="quick-card glass">
+      <div class="quick-search">
+        <svg class="icon"><use href="#i-search"></use></svg>
+        <input id="quickInput" type="text" placeholder="Ir para uma nota…" autocomplete="off" spellcheck="false">
+        <kbd>Esc</kbd>
+      </div>
+      <div class="quick-list" id="quickList"></div>
+      <div class="quick-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navegar</span>
+        <span><kbd>Enter</kbd> abrir</span>
+      </div>
     </div>
   </div>
 
@@ -496,6 +570,29 @@
     <symbol id="i-pause" viewBox="0 0 24 24">
       <rect x="7" y="5" width="3.4" height="14" rx="1.4" fill="currentColor" stroke="none"/>
       <rect x="13.6" y="5" width="3.4" height="14" rx="1.4" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24">
+      <path d="M9 4h6l-.7 5.2 3.2 3.1v1.7H6.5v-1.7l3.2-3.1Z"/>
+      <path d="M12 14v6"/>
+    </symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24">
+      <path d="M4 9.5v5h3.5L12.5 19V5L7.5 9.5Z"/>
+      <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>
+    </symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24">
+      <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>
+    </symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24">
+      <path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/>
+    </symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24">
+      <path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7a1 1 0 0 1 .7.3l7.6 7.6a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L4 13a1 1 0 0 1-.5-.8Z"/>
+      <circle cx="8" cy="8" r="1.4"/>
+    </symbol>
+    <symbol id="i-pdf" viewBox="0 0 24 24">
+      <path d="M6 3.5h9.5L19 7v13.5H6Z"/>
+      <path d="M15 3.5V7h4"/>
+      <path d="M9 15.5h6M9 12h4"/>
     </symbol>
     <symbol id="i-send" viewBox="0 0 24 24">
       <path d="M20.5 3.5 10 14M20.5 3.5l-6 17-4.5-6.5L3.5 9.5Z"/>

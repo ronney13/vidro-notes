@@ -18,7 +18,14 @@ contextBridge.exposeInMainWorld('vidro', {
     update: (id, patch) => ipcRenderer.invoke('notes:update', { id, patch }),
     remove: (id) => ipcRenderer.invoke('notes:remove', id),
     export: (id) => ipcRenderer.invoke('notes:export', id),
+    exportPdf: (id) => ipcRenderer.invoke('notes:export-pdf', id),
     import: () => ipcRenderer.invoke('notes:import'),
+  },
+
+  backups: {
+    list: () => ipcRenderer.invoke('backups:list'),
+    create: () => ipcRenderer.invoke('backups:create'),
+    restore: (name) => ipcRenderer.invoke('backups:restore', name),
   },
 
   settings: {
@@ -36,6 +43,9 @@ contextBridge.exposeInMainWorld('vidro', {
 
   ai: {
     complete: (payload) => ipcRenderer.invoke('ai:complete', payload),
+    modelStatus: () => ipcRenderer.invoke('ai:model-status'),
+    downloadModel: () => ipcRenderer.invoke('ai:download-model'),
+    onDownloadProgress: (callback) => subscribe('ai:download-progress', callback),
   },
 
   recordings: {
@@ -57,6 +67,7 @@ contextBridge.exposeInMainWorld('vidro', {
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),
     toggleMaximize: () => ipcRenderer.send('window:toggle-maximize'),
+    toggleFullscreen: () => ipcRenderer.send('window:toggle-fullscreen'),
     close: () => ipcRenderer.send('window:close'),
     onState: (callback) => subscribe('window:state', callback),
   },
